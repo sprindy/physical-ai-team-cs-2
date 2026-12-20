@@ -2,7 +2,9 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { openLive } from "./cloud.ts";
 import { Controller, help } from "./controller.ts";
-import { speedLimits } from "./motion.ts";
+import { messageOf } from "./errors.ts";
+import { createApi, readKeys } from "./http.ts";
+import { degrees, maxArmSpeed, speedLimits } from "./motion.ts";
 import { address, listen, removeAbandoned } from "./socket.ts";
 
 function print(result: unknown) {
@@ -14,6 +16,8 @@ async function main() {
     options: {
       live: { type: "boolean" },
       socket: { type: "boolean" },
+      api: { type: "boolean" },
+      port: { type: "string", default: "8796" },
       robot: { type: "string" },
       arm: { type: "string" },
       speed: { type: "string", default: "1" },
@@ -24,39 +28,68 @@ async function main() {
   });
   if (values.help) {
     console.log(
-      `node src/main.ts [--socket] [--speed 1] [--model NAME] ["dry-run phrase"]
-node src/main.ts --live --robot ID_OR_ALIAS [--arm ROLE] [--socket] [--speed 1]
+      `node src/main.ts [--socket] [--api] [--speed 1] [--model NAME] ["dry-run phrase"]
+node src/main.ts --live [--robot ID_OR_ALIAS] [--arm ROLE] [--socket] [--api] [--speed 1]
+--robot defaults to the only robot assigned to you.
 --socket accepts local commands from node src/send.ts in the same mode.
+--api serves HTTP on 127.0.0.1, port 8796 or --port.
 --speed scales the joint and claw caps by 0.25–1.5. Default is 1.
 ` + help,
     );
     return;
   }
-  if (values.live && (!values.robot?.trim() || !process.stdin.isTTY || positionals.length))
-    throw new Error(
-      "Live mode needs an interactive operator terminal and explicit --robot. No startup motions.",
-    );
+  if (values.live && (!process.stdin.isTTY || positionals.length))
+    throw new Error("Live mode needs an interactive operator terminal. No startup motions.");
   const limits = speedLimits(Number(values.speed));
-  const cloud = values.live ? await openLive(values.robot!, values.arm, limits) : undefined;
-  const live = cloud?.arm;
-  const control = new Controller(limits, live, values.model);
   if (positionals.length) {
-    print(await control.command(positionals.join(" ")));
+    print(await new Controller(limits).command(positionals.join(" ")));
     return;
   }
+  const port = Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be 0 to 65535.");
+
+  const keys = values.api ? readKeys(process.env) : undefined;
+  const api =
+    keys &&
+    createApi({
+      mode: values.live ? "live" : "dry",
+      keys: { control: keys.control.key, operator: keys.operator.key },
+      log: console.log,
+    });
+  let live: Awaited<ReturnType<typeof openLive>>["arm"] | undefined;
   let stopSharing: (() => void) | undefined;
   try {
+    const apiPort = await api?.listen(port);
+    const cloud = values.live
+      ? await openLive(values.robot, values.arm, limits, (text) => console.log(text))
+      : undefined;
+    live = cloud?.arm;
+    const control = new Controller(limits, live, values.model);
+    api?.attach(control);
     if (values.socket) {
       await removeAbandoned(address(!live));
-      stopSharing = await listen(address(Boolean(live)), async (command) => {
+      stopSharing = await listen(address(Boolean(live)), async (command, expires) => {
         // Dashboards ask for this every few seconds. Keep it out of the terminal.
-        if (command === "commands") return control.command(command, true);
+        if (command === "commands") return control.command(command);
         console.log("[local client]", JSON.stringify(command));
-        const result = await control.command(command, true);
-        print(result);
-        return result;
+        try {
+          const result = await control.command(command, { expires });
+          print(result);
+          return result;
+        } catch (error) {
+          console.error("[local client]", String(error));
+          throw error;
+        }
       });
       console.log("Local command socket enabled for this user.");
+    }
+    if (keys) {
+      const show = ({ key, generated }: typeof keys.control, name: string) =>
+        generated ? key : `from ${name}`;
+      console.log(`HTTP API        http://127.0.0.1:${apiPort}/v1/state`);
+      console.log(`Control key     ${show(keys.control, "CONTROLLER_KEY")}`);
+      console.log(`Operator key    ${show(keys.operator, "CONTROLLER_OPERATOR_KEY")}`);
+      console.log("The operator key also enables, resumes and parks. Don't give it to agents.");
     }
     if (cloud) {
       console.log("LIVE", cloud.name);
@@ -65,10 +98,11 @@ node src/main.ts --live --robot ID_OR_ALIAS [--arm ROLE] [--socket] [--speed 1]
       );
       console.log("Type enable only while supervising. Use park or release supported before quit.");
       console.log("Speed limits in degrees/s", {
-        arm: 8 * Number(values.speed),
-        claw: 30 * Number(values.speed),
+        arm: degrees(limits.arm),
+        claw: degrees(limits.claw),
+        ...(api ? { "arm, if an API move asks": maxArmSpeed } : {}),
       });
-      print(cloud.arm.status());
+      print(cloud.arm.snapshot());
     } else console.log("DRY RUN   No device or cloud access. Example poses only.");
     console.log(help);
     const term = createInterface({
@@ -86,10 +120,12 @@ node src/main.ts --live --robot ID_OR_ALIAS [--arm ROLE] [--socket] [--speed 1]
       if (ending) return;
       try {
         if (["quit", "exit", "disconnect"].includes(line.trim().toLowerCase())) {
-          if (live?.powered || live?.occupied)
+          if (live?.inUse)
             throw new Error("Wait for idle, then park or release supported before leaving.");
+          if (live?.power === "on")
+            console.log("The motors are still on. Leaving them on, because someone else may be using the arm.");
           end();
-        } else if (line.trim()) print(await control.command(line));
+        } else if (line.trim()) print(await control.operator(line));
       } catch (error) {
         console.error(String(error));
       }
@@ -108,12 +144,14 @@ node src/main.ts --live --robot ID_OR_ALIAS [--arm ROLE] [--socket] [--speed 1]
     if (process.stdin.isTTY) term.prompt();
     await new Promise<void>((resolve) => term.once("close", resolve));
     ending = true;
-    process.off("SIGINT", interrupt);
-    process.off("SIGTERM", end);
-    process.off("SIGHUP", end);
+    // The signal handlers stay, so that a second signal can't end the process before
+    // RUA has the stop sent below.
+    // A program that started this may keep its end open, which would keep us running.
+    process.stdin.destroy();
   } finally {
     stopSharing?.();
-    if (live?.powered) {
+    api?.close();
+    if (live?.inUse) {
       console.error(
         "Operator terminal lost. Requesting stop. Arm may remain powered. Inspect and safely disable with RUA.",
       );
@@ -123,6 +161,6 @@ node src/main.ts --live --robot ID_OR_ALIAS [--arm ROLE] [--socket] [--speed 1]
   }
 }
 main().catch((error) => {
-  console.error(String(error));
+  console.error(messageOf(error));
   process.exitCode = 1;
 });

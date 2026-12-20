@@ -26,6 +26,87 @@
   },
   "tasks": [
     {
+      "id": "find_boxes",
+      "command": "node run.js find_boxes --live",
+      "aliases": [
+        "find boxes",
+        "look for boxes",
+        "sweep until you find a box"
+      ],
+      "goal": "See at least one box with the arm camera, sweeping until one is in view.",
+      "parameters": {},
+      "preconditions": [
+        "arm_ready",
+        "setup_taught",
+        "fresh_observation"
+      ],
+      "success_criteria": [
+        "at_least_one_box_in_a_fresh_arm_camera_picture"
+      ]
+    },
+    {
+      "id": "find_boxes_outside_arena",
+      "command": "node run.js find_boxes_outside_arena --live",
+      "aliases": [
+        "find boxes outside the arena",
+        "sweep until you find a box outside"
+      ],
+      "goal": "See at least one box outside the arena with the arm camera, sweeping until one is in view.",
+      "parameters": {},
+      "preconditions": [
+        "arm_ready",
+        "setup_taught",
+        "fresh_observation"
+      ],
+      "success_criteria": [
+        "at_least_one_outside_box_in_a_fresh_arm_camera_picture"
+      ]
+    },
+    {
+      "id": "move_box_inside_arena",
+      "command": "node run.js move_box_inside_arena --live",
+      "aliases": [
+        "move a box inside the arena",
+        "put a box on the arena"
+      ],
+      "goal": "Move one box from outside the arena onto a clear part of it.",
+      "parameters": {},
+      "preconditions": [
+        "arm_ready",
+        "setup_taught",
+        "fresh_observation",
+        "claw_open_and_empty",
+        "operator_confirmed",
+        "clear_spot_seen_on_arena"
+      ],
+      "success_criteria": [
+        "moved_box_reobserved_inside_arena",
+        "gripper_is_empty"
+      ]
+    },
+    {
+      "id": "move_box_outside_arena",
+      "command": "node run.js move_box_outside_arena --live",
+      "aliases": [
+        "move a box outside the arena",
+        "take a box off the arena"
+      ],
+      "goal": "Move one box from inside the arena onto clear table.",
+      "parameters": {},
+      "preconditions": [
+        "arm_ready",
+        "setup_taught",
+        "fresh_observation",
+        "claw_open_and_empty",
+        "operator_confirmed",
+        "clear_spot_seen_outside_arena"
+      ],
+      "success_criteria": [
+        "moved_box_reobserved_outside_arena",
+        "gripper_is_empty"
+      ]
+    },
+    {
       "id": "put_all_boxes_on_arena",
       "aliases": [
         "put all boxes on arena",
@@ -44,7 +125,11 @@
         "every_detected_box_has_been_reobserved",
         "every_detected_box_is_fully_inside_arena",
         "gripper_is_empty"
-      ]
+      ],
+      "repeats": {
+        "task": "move_box_inside_arena",
+        "until": "no_box_is_seen_outside"
+      }
     },
     {
       "id": "move_n_boxes_outside_arena",
@@ -72,7 +157,11 @@
         "boxes_not_selected_are_left_unchanged",
         "gripper_is_empty"
       ],
-      "ambiguity_rule": "If more than N boxes are eligible and no human gives an identity preference, select a deterministic set and identify it before motion. If targets cannot be distinguished, stop and ask."
+      "ambiguity_rule": "If more than N boxes are eligible and no human gives an identity preference, select a deterministic set and identify it before motion. If targets cannot be distinguished, stop and ask.",
+      "repeats": {
+        "task": "move_box_outside_arena",
+        "until": "count_boxes_moved"
+      }
     },
     {
       "id": "move_all_boxes_outside_arena",
@@ -93,7 +182,11 @@
         "every_detected_box_has_been_reobserved",
         "every_detected_box_is_fully_outside_arena",
         "gripper_is_empty"
-      ]
+      ],
+      "repeats": {
+        "task": "move_box_outside_arena",
+        "until": "no_box_is_seen_inside"
+      }
     }
   ],
   "common_safety": {

@@ -1,0 +1,453 @@
+// The four things the robot does. Each follows the state machine in README.md
+// and ends at the first doubt, leaving the arm holding where it is.
+import {
+  apart,
+  apply,
+  between,
+  centerOf,
+  follow,
+  grow,
+  learnMap,
+  moveFor,
+  overlaps,
+  turnBetween,
+  turnMap,
+} from "./align.js";
+import { TaskError } from "./errors.js";
+import { checkSetup, planStops } from "./setup.js";
+import { locate, locateBoxes, shrink, surface } from "./vision.js";
+
+// Distances in pictures are in units, as in locateBoxes. A carton is about 1.3
+// units wide and 2 long, so a unit is close to 4 cm.
+const TEST_MOVE_MM = 10;
+const LONGEST_CORRECTION_MM = 20;
+const MOST_CORRECTIONS = 8;
+const MOST_TURNS = 6;
+const LONGEST_TURN = 30;
+const CENTERED = 0.1;
+const STRAIGHT = 4; // Degrees
+const JAW_ROOM = 0.5; // Space the open jaws need on each side of a box.
+const SPOT_ROOM = 0.35; // Clear space around a placed box, as far out as `around` looks.
+const DROP_GAP_MM = 3;
+const HEIGHT_OFF_MM = 5;
+const LONGEST_SHIFT_MM = 100; // The controller's limit per axis.
+const HOLDING = 0.05; // A claw open wider than this after closing has something in it.
+
+const opposite = { in: "out", out: "in" };
+const place = { in: "on the pad", out: "outside the pad" };
+
+const azimuthOf = ([x, y]) => (Math.atan2(y, x) * 180) / Math.PI;
+
+async function readArm({ arm, signal }) {
+  signal?.throwIfAborted();
+  const state = await arm.state();
+  if (state.state !== "ready")
+    throw new TaskError("not_ready", `The arm is ${state.state}. ${state.reason ?? ""}`.trim());
+  if (!state.toolMm) throw new TaskError("not_ready", "The arm isn't reporting its position.");
+  return state;
+}
+
+async function move(run, steps) {
+  run.signal?.throwIfAborted();
+  const result = await run.arm.move(steps);
+  run.signal?.throwIfAborted();
+  return result;
+}
+
+/** Moves the claw in a straight line by this many mm, in pieces the controller allows. */
+async function shift(run, by) {
+  const total = { x: 0, y: 0, z: 0, ...by };
+  const pieces = Math.ceil(Math.max(...Object.values(total).map(Math.abs)) / LONGEST_SHIFT_MM);
+  for (let i = 0; i < pieces; i++) {
+    const piece = Object.fromEntries(
+      Object.entries(total).map(([axis, mm]) => [axis, Math.round((mm / pieces) * 10) / 10]),
+    );
+    if (Object.values(piece).some(Boolean)) await move(run, [{ shift: piece }]);
+  }
+}
+
+/** Straight up or down to a height the arm reports, never one guessed from a picture. */
+async function goToHeight(run, mm) {
+  const { toolMm } = await readArm(run);
+  if (Math.abs(mm - toolMm[2]) <= 1) return;
+  await shift(run, { z: mm - toolMm[2] });
+  const { toolMm: reached } = await readArm(run);
+  if (Math.abs(mm - reached[2]) > HEIGHT_OFF_MM)
+    throw new TaskError("height", `The claw is at ${reached[2]} mm, not ${Math.round(mm)} mm.`);
+}
+
+const nearestStop = (stops, azimuth) =>
+  stops.reduce(
+    (best, stop, i) =>
+      Math.abs(between(stop.azimuth, azimuth)) < Math.abs(between(stops[best].azimuth, azimuth)) ? i : best,
+    0,
+  );
+
+/** Goes to a stop by way of the ones between, which the operator has checked. */
+async function goToStop(run, index) {
+  const { stops, setup } = run;
+  if (run.at === null) {
+    const { toolMm } = await readArm(run);
+    // Low over the table, a sideways move could sweep boxes along.
+    if (toolMm[2] < setup.grasp.workMm - HEIGHT_OFF_MM) await goToHeight(run, setup.grasp.workMm);
+    run.at = nearestStop(stops, azimuthOf(toolMm));
+    run.onStop = false;
+  }
+  const path = run.onStop ? [] : [run.at];
+  const way = Math.sign(index - run.at);
+  for (let i = run.at; i !== index; ) path.push((i += way));
+  run.onStop = false;
+  while (path.length) {
+    const part = path.splice(0, 6);
+    await move(run, part.map((i) => ({ joints: stops[i].joints })));
+    run.at = part.at(-1);
+  }
+  run.onStop = true;
+  const { toolMm } = await readArm(run);
+  if (Math.abs(toolMm[2] - setup.grasp.workMm) > HEIGHT_OFF_MM) {
+    run.onStop = false;
+    await goToHeight(run, setup.grasp.workMm);
+  }
+}
+
+async function look(run) {
+  const { grasp } = run.setup;
+  const image = await run.cameras.wrist(run.signal);
+  if (image.width !== grasp.picture.width || image.height !== grasp.picture.height)
+    throw new TaskError("setup", "The arm camera's picture size has changed. Teach the grip again.");
+  return { image, boxes: locateBoxes(image, grasp.unit) };
+}
+
+/** The area the open jaws need around a box. */
+const reachOf = (box, unit) => grow({ ...box, length: 0.8 * box.length }, 0, 2 * JAW_ROOM * unit);
+
+/** The first test moves would push a box at the picture's edge out of view. */
+const isWhole = (box) => box.around.visible >= 0.95;
+
+const isCrowded = (box, boxes, unit) =>
+  boxes.some((other) => other !== box && overlaps(reachOf(box, unit), other));
+
+/** The part of the arm camera's picture where a box let go here would land. */
+export const spotOf = ({ view, unit }) => grow(view, 2 * SPOT_ROOM * unit, 2 * SPOT_ROOM * unit);
+
+/** Whether a box let go here would land on clear pad, or on clear table. */
+export function isClear({ image, boxes }, zone, grasp) {
+  const { unit } = grasp;
+  const spot = spotOf(grasp);
+  if (boxes.some((box) => overlaps(box, grow(spot, 0, 2 * JAW_ROOM * unit)))) return false;
+  // A carton the detector misses still shows its printed colors here.
+  const { visible, dark, light, colored } = surface(image, spot);
+  if (visible < 0.98) return false;
+  return zone === "in"
+    ? dark >= 0.88 && light <= 0.02 && colored <= 0.06
+    : light >= 0.9 && dark <= 0.03 && colored <= 0.03;
+}
+
+async function lookOverhead(run) {
+  const image = await run.cameras.overhead(run.signal);
+  if (!image) return null;
+  // The detector can lose the pad's outline at one size and find it at another.
+  for (const size of [image, shrink(image, 480)]) {
+    const frame = locate(size);
+    if (frame) return { ...frame, width: size.width, height: size.height };
+  }
+  return null;
+}
+
+/** Where the phone sees a suitable box. It only decides where to look first. */
+export function directionTo(frame, zone, overhead, from) {
+  if (!frame) return null;
+  const boxes = frame.boxes.filter((box) => !zone || box.zone === zone);
+  const known = boxes.filter(({ position }) => position);
+  if (known.length) {
+    const choices = known.map(({ position: { x, y } }) => ({ position: { x, y }, azimuth: azimuthOf([x, y]) }));
+    return nearest(choices, from);
+  }
+  if (!overhead) return null;
+  const base = { x: overhead.base.x * frame.width, y: overhead.base.y * frame.height };
+  const bearing = ({ x, y }) => azimuthOf([x - base.x, y - base.y]);
+  const pad = {
+    x: frame.corners.reduce((sum, p) => sum + p.x, 0) / 4,
+    y: frame.corners.reduce((sum, p) => sum + p.y, 0) / 4,
+  };
+  // Angles grow clockwise in a picture, where y points down, and the other way
+  // on the table seen from above.
+  return nearest(
+    boxes.map((box) => ({ azimuth: overhead.padAzimuth - between(bearing(pad), bearing(box)) })),
+    from,
+  );
+}
+
+const nearest = (choices, from) =>
+  choices.sort((a, b) => Math.abs(between(from, a.azimuth)) - Math.abs(between(from, b.azimuth)))[0] ?? null;
+
+async function goOver(run, { x, y }) {
+  const { toolMm } = await readArm(run);
+  run.onStop = false;
+  await shift(run, { x: x - toolMm[0], y: y - toolMm[1] });
+}
+
+/**
+ * Sweeps until a wanted box is in view and, for a move, a clear spot has been seen
+ * too. Goes over the same stops again until the time is up.
+ */
+async function search(run, { zone = null, spot: spotZone = null }) {
+  const { stops, setup, say } = run;
+  const { unit } = setup.grasp;
+  const isWanted = (box, boxes) =>
+    (!zone || box.zone === zone) && !(spotZone && (!isWhole(box) || isCrowded(box, boxes, unit)));
+  const passedOver = new Set();
+  let target = null;
+  let spot = null;
+
+  async function inspect(where) {
+    const seen = await look(run);
+    for (const box of seen.boxes)
+      if (zone && box.zone !== zone) passedOver.add(box.zone);
+      else if (!isWanted(box, seen.boxes)) passedOver.add(isWhole(box) ? "crowded" : "unknown");
+    const box = seen.boxes.find((candidate) => isWanted(candidate, seen.boxes));
+    if (box && !target) {
+      target = { ...where, box, boxes: seen.boxes };
+      say(`Found a box${zone ? ` ${place[zone]}` : ""}.`);
+    }
+    // Only at a stop can the arm come back to exactly this view.
+    if (spotZone && spot === null && run.onStop && isClear(seen, spotZone, setup.grasp)) {
+      spot = run.at;
+      say(`Found a clear spot ${place[spotZone]}.`);
+    }
+    return target && (!spotZone || spot !== null);
+  }
+
+  const start = await readArm(run);
+  if (!spotZone && Math.abs(start.toolMm[2] - setup.grasp.workMm) <= 2 * HEIGHT_OFF_MM) {
+    say("Looking from here.");
+    if (await inspect({ stop: null })) return { target, spot };
+  }
+  const from = azimuthOf(start.toolMm);
+  const hint = directionTo(await lookOverhead(run), zone, setup.overhead, from);
+  if (hint) say("The overhead camera sees a suitable box. Starting there.");
+  let first = nearestStop(stops, hint?.azimuth ?? from);
+  if (hint?.position) {
+    await goToStop(run, first);
+    await goOver(run, hint.position);
+    if (await inspect({ stop: first, position: hint.position })) return { target, spot };
+  }
+  for (;;) {
+    say(`Sweeping ${stops.length} places.`);
+    const order = [...stops.keys()].slice(first).concat([...stops.keys()].slice(0, first).reverse());
+    for (const index of order) {
+      if (performance.now() > run.deadline) throw nothingFound({ zone, spotZone, target, passedOver });
+      await goToStop(run, index);
+      if (await inspect({ stop: index })) return { target, spot };
+    }
+    first = run.at;
+  }
+}
+
+function nothingFound({ zone, spotZone, target, passedOver }) {
+  if (target) return new TaskError("no_spot", `Saw no clear spot ${place[spotZone]}. Nothing was picked up.`);
+  const others = [
+    passedOver.has("edge") && "a box on the pad's edge",
+    passedOver.has("unknown") && "a box partly out of view",
+    passedOver.has("crowded") && "a box too close to another to grip",
+  ].filter(Boolean);
+  return new TaskError(
+    "not_found",
+    `Saw no ${spotZone ? "box to move" : "box"}${zone ? ` ${place[zone]}` : ""}.${
+      others.length ? ` Passed over ${others.join(" and ")}.` : ""
+    } A box lying on another side can be missed, so check the table.`,
+  );
+}
+
+/** Brings the box to where the taught one was in the picture, turned the same way. */
+async function lineUp(run, first) {
+  const { unit, view } = run.setup.grasp;
+  let box = first;
+  let at = centerOf(box, view);
+  run.onStop = false;
+
+  async function watch(expected) {
+    const { boxes } = await look(run);
+    const next = follow(boxes, expected, view, 0.8 * unit);
+    if (!next) throw new TaskError("lost", "Lost sight of the box while lining up. Nothing was picked up.");
+    const moved = { x: centerOf(next, view).x - at.x, y: centerOf(next, view).y - at.y };
+    const turned = turnBetween(box.angle, next.angle);
+    box = next;
+    at = centerOf(box, view);
+    return { moved, turned };
+  }
+
+  await shift(run, { x: TEST_MOVE_MM });
+  const alongX = (await watch(at)).moved;
+  await shift(run, { y: TEST_MOVE_MM });
+  const alongY = (await watch(at)).moved;
+  let map = learnMap(alongX, alongY, TEST_MOVE_MM);
+
+  let corrections = 0;
+  let turns = 0;
+  let way = 0; // Whether the picture turns with wrist_roll (1) or against it (-1).
+  for (;;) {
+    const off = { x: view.x - at.x, y: view.y - at.y };
+    const turn = turnBetween(box.angle, view.angle);
+    const gap = Math.hypot(off.x, off.y) / unit;
+    const straight = Math.abs(turn) <= STRAIGHT;
+    if (straight && gap <= CENTERED) {
+      const { boxes } = await look(run);
+      const now = follow(boxes, at, view, 0.3 * unit);
+      if (!now) throw new TaskError("lost", "The box moved while lining up. Nothing was picked up.");
+      if (isCrowded(now, boxes, unit))
+        throw new TaskError("crowded", "Another box is too close for the claw. Nothing was picked up.");
+      return now;
+    }
+    // Turn only near the claw's axis. Further out, a turn swings the box away.
+    if (!straight && gap <= 0.4) {
+      if (++turns > MOST_TURNS) break;
+      const roll = Math.max(-LONGEST_TURN, Math.min(LONGEST_TURN, Math.round((way || 1) * turn)));
+      await move(run, [{ turn: { wrist_roll: roll } }]);
+      const { turned } = await watch(at);
+      if (Math.abs(turned) < 0.4 * Math.abs(roll))
+        throw new TaskError("align", "The picture didn't turn with the wrist. Nothing was picked up.");
+      way = Math.sign(turned * roll);
+      map = turnMap(map, way * roll);
+      continue;
+    }
+    if (++corrections > MOST_CORRECTIONS) break;
+    const by = moveFor(map, off, LONGEST_CORRECTION_MM);
+    if (!by)
+      throw new TaskError("align", "The picture didn't follow the test moves. Nothing was picked up.");
+    const expected = apply(map, by);
+    await shift(run, by);
+    await watch({ x: at.x + expected.x, y: at.y + expected.y });
+  }
+  throw new TaskError("align", "Couldn't line up with the box. Nothing was picked up.");
+}
+
+/** The claw's height for gripping or letting go, on the pad or beside it. */
+const gripHeight = ({ gripMm, padMm }, zone) => gripMm + (zone === "in" ? padMm : 0);
+
+async function pick(run, zone) {
+  const { grasp } = run.setup;
+  await goToHeight(run, gripHeight(grasp, zone));
+  const { outcome } = await move(run, [{ gripper: 0 }]);
+  const { gripper } = await readArm(run);
+  if (outcome !== "contact" || !(gripper >= HOLDING)) {
+    await goToHeight(run, grasp.workMm);
+    throw new TaskError("missed", "The claw closed without a box in it. Check the table, then type open.");
+  }
+  run.holding = true;
+  await goToHeight(run, grasp.workMm);
+  await checkHeld(run, gripper);
+  return gripper;
+}
+
+async function checkHeld(run, before) {
+  const { gripper } = await readArm(run);
+  if (!(gripper >= HOLDING) || Math.abs(gripper - before) > 0.1)
+    throw new TaskError("slipped", "The box may have slipped. The claw stays closed. Check it.");
+}
+
+async function letGo(run, zone) {
+  const { grasp } = run.setup;
+  await goToHeight(run, gripHeight(grasp, zone) + DROP_GAP_MM);
+  await move(run, [{ gripper: 1 }]);
+  run.holding = false;
+  await goToHeight(run, grasp.workMm);
+}
+
+async function checkPlaced(run, zone) {
+  const { unit, view } = run.setup.grasp;
+  const box = follow((await look(run)).boxes, view, view, unit);
+  // Being "in" allows for a box near the edge. A placed one must be clear of it.
+  if (box?.zone !== zone || (zone === "in" && box.around.light > 0.1))
+    throw new TaskError(
+      "misplaced",
+      box ? `The box doesn't look fully ${place[zone]}. Check it.` : "The placed box isn't in view. Check it.",
+    );
+}
+
+async function find(run, zone) {
+  const { target } = await search(run, { zone });
+  const { x, y } = target.box;
+  return {
+    outcome: "found",
+    box: { zone: target.box.zone, picture: { x: Math.round(x), y: Math.round(y) } },
+    inView: target.boxes.map((box) => box.zone),
+    toolMm: (await run.arm.state()).toolMm,
+  };
+}
+
+async function moveOne(run, zone) {
+  const { say, setup } = run;
+  const from = opposite[zone];
+  const { gripper } = await readArm(run);
+  // Opening it here could drop whatever it holds.
+  if (!(gripper >= 0.8))
+    throw new TaskError("not_ready", "The claw isn't open. Check that it is empty, then type open.");
+
+  const { target, spot } = await search(run, { zone: from, spot: zone });
+  await goToStop(run, target.stop);
+  if (target.position) await goOver(run, target.position);
+  const { boxes } = await look(run);
+  const box = boxes
+    .filter(
+      (candidate) =>
+        candidate.zone === from && isWhole(candidate) && !isCrowded(candidate, boxes, setup.grasp.unit),
+    )
+    .sort((a, b) => apart(a, setup.grasp.view) - apart(b, setup.grasp.view))[0];
+  if (!box) throw new TaskError("lost", "The box isn't where it was seen. Nothing was picked up.");
+
+  say("Lining up.");
+  await lineUp(run, box);
+  say("Picking it up.");
+  const grip = await pick(run, from);
+  say(`Carrying it to the clear spot ${place[zone]}.`);
+  await goToStop(run, spot);
+  await checkHeld(run, grip);
+  await letGo(run, zone);
+  await checkPlaced(run, zone);
+  const frame = await lookOverhead(run);
+  return {
+    outcome: "moved",
+    from,
+    to: zone,
+    overhead: frame && frame.boxes.map((seen) => seen.zone),
+  };
+}
+
+export const tasks = {
+  find_boxes: (run) => find(run, null),
+  find_boxes_outside_arena: (run) => find(run, "out"),
+  move_box_inside_arena: (run) => moveOne(run, "in"),
+  move_box_outside_arena: (run) => moveOne(run, "out"),
+};
+
+/**
+ * Runs one task. `confirm` is asked once, before anything moves. On failure the
+ * error says whether the claw may still hold a box.
+ */
+export async function runTask(name, { arm, cameras, setup, signal, minutes = 5, say = () => {}, confirm }) {
+  if (!Object.hasOwn(tasks, name)) throw new TaskError("unknown", `No task "${name}".`);
+  checkSetup(setup);
+  const run = {
+    arm,
+    cameras,
+    setup,
+    signal,
+    say,
+    stops: planStops(setup.look),
+    at: null, // The stop the arm was last at,
+    onStop: false, // and whether it is still exactly there.
+    holding: false,
+  };
+  await readArm(run);
+  if (confirm && !(await confirm(run.stops.length)))
+    throw new TaskError("declined", "Not started. Nothing moved.");
+  run.deadline = performance.now() + minutes * 60_000;
+  try {
+    return { task: name, ...(await tasks[name](run)) };
+  } catch (error) {
+    const reason = signal?.aborted ? new TaskError("stopped", "Stopped.") : error;
+    if (run.holding) reason.message += " The claw may still hold a box.";
+    throw reason;
+  }
+}

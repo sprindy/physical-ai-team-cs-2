@@ -121,35 +121,59 @@ function carton(points, unit, sample) {
   return best;
 }
 
-export function locate({ data, width, height }) {
+const isDark = (r, g, b) => Math.max(r, g, b) < 85;
+
+// The carton's printed colors. White is 1 and blue is 2 in `colors`.
+function cartonMasks({ data, width, height }) {
   const size = width * height;
-  const dark = new Uint8Array(size),
-    red = new Uint8Array(size),
+  const red = new Uint8Array(size),
     colors = new Uint8Array(size);
   for (let i = 0; i < size; i++) {
     const r = data[4 * i],
       g = data[4 * i + 1],
       b = data[4 * i + 2];
-    dark[i] = Math.max(r, g, b) < 85;
     red[i] = r > 140 && r > 1.55 * g && r > 1.28 * b;
     if (Math.min(r, g, b) > 158) colors[i] = 1;
     if (b > 140 && b > r * 1.24 && b > g * 1.025) colors[i] = 2;
   }
+  return { red, colors };
+}
+
+// Cartons of about the given size, best first, each with its red pixels.
+function cartons(image, unit) {
+  const { width, height } = image;
+  const { red, colors } = cartonMasks(image);
+  const sample = (x, y) =>
+    x >= 0 && x < width - 1 && y >= 0 && y < height - 1
+      ? colors[Math.round(y) * width + Math.round(x)]
+      : 0;
+  const found = [];
+  for (const points of components(red, width, 0.065 * unit * unit)) {
+    if (points.length > 0.7 * unit * unit) continue;
+    const box = carton(points, unit, sample);
+    if (box) found.push({ box, points });
+  }
+  found.sort((a, b) => b.box.score - a.box.score);
+  const distinct = [];
+  for (const next of found)
+    if (distinct.every(({ box }) => distance(next.box, box) > 0.85 * unit))
+      distinct.push(next);
+  return distinct;
+}
+
+export function locate(image) {
+  const { data, width, height } = image;
+  const size = width * height;
+  const dark = new Uint8Array(size);
+  for (let i = 0; i < size; i++)
+    dark[i] = isDark(data[4 * i], data[4 * i + 1], data[4 * i + 2]);
   const pad = components(dark, width, size * 0.035)
     .map(padOutline)
     .filter(Boolean)
     .sort((a, b) => b.area - a.area)[0];
   if (!pad) return null;
   const unit = Math.sqrt(pad.area) * 0.2;
-  const sample = (x, y) =>
-    x >= 0 && x < width - 1 && y >= 0 && y < height - 1
-      ? colors[Math.round(y) * width + Math.round(x)]
-      : 0;
-  const boxes = [];
-  for (const points of components(red, width, 0.065 * unit * unit)) {
-    if (points.length > 0.7 * unit * unit) continue;
-    const box = carton(points, unit, sample);
-    if (!box) continue;
+  const boxes = cartons(image, unit).map(({ box }) => {
     const clearance = Math.min(
       ...pad.corners.map((p, i) => {
         const next = pad.corners[(i + 1) % 4];
@@ -158,14 +182,110 @@ export function locate({ data, width, height }) {
     );
     box.zone =
       Math.abs(clearance) < unit * 0.15 ? "edge" : clearance > 0 ? "in" : "out";
-    boxes.push(box);
+    return box;
+  });
+  return { corners: pad.corners, boxes: boxes.slice(0, 5), unit };
+}
+
+// Share of the given image points that are in view, and of those, how many are
+// dark like the pad, light like the table or colored like a printed carton.
+function inspect({ data, width, height }, points) {
+  let seen = 0,
+    dark = 0,
+    light = 0,
+    colored = 0;
+  for (const point of points) {
+    const x = Math.round(point.x),
+      y = Math.round(point.y);
+    if (x < 0 || x >= width || y < 0 || y >= height) continue;
+    const i = 4 * (y * width + x);
+    const r = data[i],
+      g = data[i + 1],
+      b = data[i + 2];
+    const most = Math.max(r, g, b),
+      least = Math.min(r, g, b);
+    seen++;
+    if (isDark(r, g, b)) dark++;
+    else if (most - least > 0.35 * most) colored++;
+    else if (least > 120) light++;
   }
-  boxes.sort((a, b) => b.score - a.score);
-  const distinct = [];
-  for (const box of boxes)
-    if (distinct.every((other) => distance(box, other) > 0.85 * unit))
-      distinct.push(box);
-  return { corners: pad.corners, boxes: distinct.slice(0, 5), unit };
+  const share = (count) => (seen ? count / seen : 0);
+  return {
+    visible: seen / points.length,
+    dark: share(dark),
+    light: share(light),
+    colored: share(colored),
+  };
+}
+
+// Maps -1..1 along a rectangle's length and width to the image.
+function placeIn({ x, y, angle, length, width }, along, across) {
+  const u = Math.cos(angle),
+    v = Math.sin(angle);
+  const a = (along * length) / 2,
+    b = (across * width) / 2;
+  return { x: x + a * u - b * v, y: y + a * v + b * u };
+}
+
+// What fills a rectangle of the image. Use it to check that a spot is clear.
+export function surface(image, rect) {
+  const points = [];
+  for (let i = -15; i <= 15; i++)
+    for (let j = -15; j <= 15; j++) points.push(placeIn(rect, i / 15, j / 15));
+  return inspect(image, points);
+}
+
+// The center and direction of the red stripe. Its pixels give a much steadier
+// angle than the coarse fit, which still decides which way the carton faces.
+function stripeOf(points, angle) {
+  const n = points.length;
+  const x = points.reduce((sum, p) => sum + p.x, 0) / n,
+    y = points.reduce((sum, p) => sum + p.y, 0) / n;
+  let xx = 0,
+    xy = 0,
+    yy = 0;
+  for (const p of points) {
+    xx += (p.x - x) ** 2;
+    xy += (p.x - x) * (p.y - y);
+    yy += (p.y - y) ** 2;
+  }
+  const spread = Math.hypot(xx - yy, 2 * xy);
+  const across = Math.atan2(2 * xy, xx - yy) / 2 + Math.PI / 2;
+  const turn = Math.atan2(Math.sin(across - angle), Math.cos(across - angle));
+  const nearest = turn - Math.PI * Math.round(turn / Math.PI);
+  // A stripe seen with the carton's side is not a clean line, so check both agree.
+  const clean = spread > 0.6 * (xx + yy) && Math.abs(nearest) < Math.PI / 9;
+  return { x, y, angle: clean ? angle + nearest : angle };
+}
+
+// Find cartons in a close view that need not show the pad. `unit` sets the
+// expected size, 0.8 of the printed red stripe's length in pixels, so the camera
+// must look from one known height. The zone comes from the surface just around
+// each carton, and is "unknown" when too little of that is in view.
+export function locateBoxes(image, unit) {
+  return cartons(image, unit).map(({ box: fit, points }) => {
+    const { angle, ...stripe } = stripeOf(points, fit.angle);
+    const box = { ...fit, angle };
+    const rim = {
+      ...box,
+      length: box.length + 0.7 * unit,
+      width: box.width + 0.7 * unit,
+    };
+    const around = [];
+    for (let i = -10; i <= 10; i++)
+      for (const side of [-1, 1])
+        around.push(placeIn(rim, i / 10, side), placeIn(rim, side, i / 10));
+    const rimSurface = inspect(image, around);
+    const { visible, dark } = rimSurface;
+    return {
+      ...box,
+      // Steadier between frames than the center, which comes from a coarse fit.
+      stripe,
+      around: rimSurface,
+      zone:
+        visible < 0.6 ? "unknown" : dark >= 0.55 ? "in" : dark <= 0.25 ? "out" : "edge",
+    };
+  });
 }
 
 // Match nearby centers first. Labels help compare views, not identify products.
