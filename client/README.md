@@ -34,27 +34,8 @@ Keep the phone unlocked. The dashboard discovers camera changes every five
 seconds. The wrist view and other cameras appear below the iPhone preview and
 the pad map. Panels stack on phones.
 
-### Track the five LED boxes
-
-Keep the entire dark rectangular pad and the red and blue ends of the cartons
-visible against a light tabletop. The browser analyzes each decoded overhead
-frame locally. Matching numbers identify the same detection on the video and
-in the rotatable 3D view. Reset restores the camera-facing orientation.
-
-- Green means the estimated center is on the target pad. Amber means outside.
-  Purple indicates a center within roughly 3% of the pad’s characteristic
-  length (square root of its image area) from an edge.
-- Missing detections disappear. The map clears if the pad is lost, the phone
-  disconnects or frames stop arriving for four seconds.
-- The model estimates center positions relative to the pad in image space.
-  Height is illustrative. Perspective, occlusion, lighting, dark objects and
-  similar packaging can affect the result. Numbers may change after crossing
-  or occlusion. An inside center does not establish full containment or safe
-  robot clearance. These estimates never control the arm.
-
-`public/tracking.js` finds the pad and up to five package faces using color and
-geometry. `public/scene.js` draws the overlay and projected scene. No additional
-dependencies, separate detector service or camera requests are needed.
+See [Object detection](../object-detection/README.md) for the pad tracker,
+its independent tests and the camera setup.
 
 Each view requests a JPEG about once a second. Live means the dashboard has
 received a recent frame. The two views are not synchronized. A stalled feed

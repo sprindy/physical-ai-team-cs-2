@@ -1,4 +1,4 @@
-import { setupTracking } from "./scene.js";
+import { setupTracking } from "/object-detection/scene.js";
 import { createCommandPanel } from "./commands.js";
 import { api, controlKey, createList, el, setText } from "./dom.js";
 import {

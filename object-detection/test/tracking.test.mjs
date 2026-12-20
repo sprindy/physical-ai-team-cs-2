@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { locate, assignIds } from "../public/tracking.js";
+import { locate, assignIds } from "../tracking.js";
 
 function scene(centers, pad = true) {
   const width = 360,

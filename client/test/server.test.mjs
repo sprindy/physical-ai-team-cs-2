@@ -378,3 +378,17 @@ test("the phone can join, leave and rejoin while the wrist stays available", asy
     if (overhead.ok) assert.notEqual(arm.headers.get("x-frame-id"), overhead.headers.get("x-frame-id"));
   }
 });
+
+test("the dashboard exposes only the two public object detection modules", async () => {
+  await startApp();
+  for (const file of ["scene.js", "tracking.js"]) {
+    const response = await fetch(`${origin}/object-detection/${file}`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /javascript/);
+    assert.match(await response.text(), /export function/);
+  }
+  for (const file of ["package.json", "README.md", "test/tracking.test.mjs"]) {
+    const response = await fetch(`${origin}/object-detection/${file}`);
+    assert.equal(response.status, 404);
+  }
+});
