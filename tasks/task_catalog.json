@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "scene": {
+    "arena": {
+      "name": "black_tablet_arena",
+      "description": "The black tablet is the arena surface.",
+      "reference_photo": "box_arena_photos/Black_Tablet_is_the_Arena.jpeg",
+      "inside_test": "The complete box footprint is supported by the arena surface.",
+      "outside_test": "No part of the box footprint overlaps the arena surface."
+    },
+    "objects": [
+      {
+        "name": "box",
+        "description": "A cardboard LED-product box shown in the box_demo photos.",
+        "reference_photos": [
+          "box_arena_photos/box_demo_1.jpeg",
+          "box_arena_photos/box_demo_2.jpeg",
+          "box_arena_photos/box_demo_3.jpeg",
+          "box_arena_photos/box_demo_4.jpeg",
+          "box_arena_photos/box_demo_5.jpeg",
+          "box_arena_photos/box_demo_6.jpeg",
+          "box_arena_photos/box_demo_7.jpeg"
+        ]
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "id": "put_all_boxes_on_arena",
+      "aliases": [
+        "put all boxes on arena",
+        "move all boxes onto the arena",
+        "place every box inside the arena"
+      ],
+      "goal": "Place every detected box fully inside the arena.",
+      "parameters": {},
+      "preconditions": [
+        "arena_visible",
+        "fresh_observation",
+        "inside_destination_space_available",
+        "at_least_one_box_detected"
+      ],
+      "success_criteria": [
+        "every_detected_box_has_been_reobserved",
+        "every_detected_box_is_fully_inside_arena",
+        "gripper_is_empty"
+      ]
+    },
+    {
+      "id": "move_n_boxes_outside_arena",
+      "aliases": [
+        "move {n} boxes outside of the arena",
+        "take {n} boxes off the arena",
+        "place {n} boxes outside"
+      ],
+      "goal": "Move exactly N currently inside-arena boxes fully outside the arena.",
+      "parameters": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "required": true
+        }
+      },
+      "preconditions": [
+        "arena_visible",
+        "fresh_observation",
+        "requested_count_visible_inside_arena",
+        "outside_destination_space_available"
+      ],
+      "success_criteria": [
+        "exactly_requested_count_boxes_are_fully_outside_arena",
+        "boxes_not_selected_are_left_unchanged",
+        "gripper_is_empty"
+      ],
+      "ambiguity_rule": "If more than N boxes are eligible and no human gives an identity preference, select a deterministic set and identify it before motion. If targets cannot be distinguished, stop and ask."
+    },
+    {
+      "id": "move_all_boxes_outside_arena",
+      "aliases": [
+        "move all boxes outside the arena",
+        "take every box off the arena",
+        "clear the arena"
+      ],
+      "goal": "Place every detected box fully outside the arena.",
+      "parameters": {},
+      "preconditions": [
+        "arena_visible",
+        "fresh_observation",
+        "outside_destination_space_available",
+        "at_least_one_box_detected"
+      ],
+      "success_criteria": [
+        "every_detected_box_has_been_reobserved",
+        "every_detected_box_is_fully_outside_arena",
+        "gripper_is_empty"
+      ]
+    }
+  ],
+  "common_safety": {
+    "must_stop_if": [
+      "arena_is_not_visible_or_confident",
+      "box_is_not_visible_or_confident",
+      "box_is_partially_occluded",
+      "box_is_unsupported_or_unstable",
+      "grasp_or_destination_is_not_clear",
+      "grasp_slip_or_box_shift_is_observed",
+      "a_motion_command_is_refused_limited_or_incomplete"
+    ],
+    "never": [
+      "infer_millimetres_from_pixels",
+      "move_without_a_fresh_observation",
+      "move_human_identified_targets_ambiguously",
+      "leave_torque_enabled_after_the_task"
+    ]
+  }
+}
