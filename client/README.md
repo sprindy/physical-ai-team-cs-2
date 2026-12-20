@@ -39,19 +39,22 @@ either way. It shows the cameras with the detected arena and boxes, the step
 the arm is on, the boxes moved so far and a log. It ends with what was moved,
 or with what went wrong and what to do next.
 
-**Simulation** needs no controller. It runs the same task code against a drawn
-table, and its pictures take the place of the cameras while the tab is open.
-Nothing reaches the arm.
-
-**Real arm** needs all of this, and the tab lists whatever is missing:
+Missions run on the real arm. RUA drives the robot, and the missions reach it
+through the team's [controller](../controller/README.md), as the tasks do. A
+mission needs all of this. The tab lists whatever is missing, above the buttons
+it holds back:
 
 1. The [controller](../controller/README.md#operate-robot17) running with
    `npm run live`, with `enable` typed in its terminal by whoever supervises
-   the arm beside the power cutoff.
-2. `CONTROLLER_KEY` set to the same value for the controller and for this
-   dashboard, at least 16 characters long.
+   the arm beside the power cutoff. A controller that was suspended or lost
+   its terminal keeps its port without answering, and the tab says so. End
+   that process before starting a new one.
+2. The controller's control key. It prints a new one at each start. Paste it
+   into the tab, which checks it without moving anything. Or start both with
+   the same `CONTROLLER_KEY`, at least 16 characters long, as below.
 3. The station [taught](../tasks/README.md#teach-the-robot-once), which saves `tasks/setup.json`.
 4. One live arm camera, and for the all-box missions a phone streaming as `overhead`.
+5. An open claw.
 
 ```sh
 export CONTROLLER_KEY="choose-a-long-key"
@@ -59,11 +62,11 @@ cd controller && npm run live        # terminal 1, then type: enable
 cd client && npm start               # terminal 2, same CONTROLLER_KEY
 ```
 
-Open the Control link and choose **Real arm**. The mission shows what the
-overhead camera counted and waits for **Start**. Before each box is put down it
-waits again, because the carried box hides the spot from the arm camera. Untick
-**Ask me before each box is put down** to let it run through. A question
-nobody answers within two minutes counts as a no.
+Open the Control link. The mission shows what the overhead camera counted and
+waits for **Start**. Before each box is put down it waits again, because the
+carried box hides the spot from the arm camera. Untick **Ask me before each
+box is put down** to let it run through. A question nobody answers within two
+minutes counts as a no.
 
 **Stop the arm** ends the mission and tells the controller to stop. So does
 Stop on the Commands tab, and closing the dashboard. Other commands are refused
@@ -72,8 +75,10 @@ on or off. After a stop the arm is paused until someone types `resume` in the
 controller's terminal. If the mission ends while the claw may hold a box, it
 says so and leaves the claw closed.
 
-Simulated missions are checked by `npm test`. On the real arm, grip, reach and
-timing are TBD, as for the [tasks](../tasks/README.md) the missions run.
+The page offers the real arm only. `npm test` checks the missions on the
+simulated table of [cmds/](../cmds/README.md), and the API below can start one
+there with `"mode":"simulation"`. On the real arm, grip, reach and timing are
+TBD, as for the [tasks](../tasks/README.md) the missions run.
 
 ## Watch two cameras
 
@@ -159,7 +164,8 @@ the end, its `result` or `error`.
 
 | Action | Fields | Effect |
 | --- | --- | --- |
-| `start` | `mission`, `mode` (`simulation` or `live`), optional `askDrop`, `minutes` and `id` | Starts one. Refused with `409` while another runs |
+| `start` | `mission`, `mode` (`live`, or `simulation` to rehearse), optional `askDrop`, `minutes` and `id` | Starts one. Refused with `409` while another runs |
+| `key` | `key` | Gives the controller's control key, checked without moving anything |
 | `answer` | `prompt` (its `id`), `yes` | Answers the open question |
 | `stop` | | Ends the mission and asks the arm to stop |
 | `dismiss` | | Clears a finished mission from everyone's page |

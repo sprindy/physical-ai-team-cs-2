@@ -103,8 +103,8 @@ operations. Physical grip and reach with this setup remain TBD.
 ## Run it all from the dashboard
 
 The [dashboard](client/README.md#run-a-mission) runs the same box commands from
-its Mission tab, with the cameras, the detected arena and boxes, each step and
-the result on one page. It can simulate them or run them on the arm.
+its Mission tab on the arm, with the cameras, the detected arena and boxes,
+each step and the result on one page.
 
 ```sh
 npm --prefix tasks ci
@@ -114,9 +114,9 @@ cd controller && npm run live        # terminal 1, then type: enable
 cd client && npm start               # terminal 2, same CONTROLLER_KEY
 ```
 
-Open the Control link it prints. Try **Simulation** first. For **Real arm**,
-[teach the station](tasks/README.md#teach-the-robot-once) once, keep someone at
-the power cutoff and follow the checklist on the page.
+Open the Control link it prints. [Teach the station](tasks/README.md#teach-the-robot-once)
+once, keep someone at the power cutoff and follow the checklist on the page. It
+lists what the arm still needs before a mission can start.
 
 | Part | What it does |
 | --- | --- |

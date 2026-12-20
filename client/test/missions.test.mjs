@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { afterEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createApp } from "../lib/app.mjs";
+import { existsSync } from "node:fs";
 import { createMissions, loadToolkit } from "../lib/missions.mjs";
 import { batchScene } from "../../cmds/simulation.js";
 import { onPad } from "../../tasks/test/world.js";
@@ -31,6 +32,11 @@ function follow(missions) {
 }
 const over = ({ state }) => ["done", "failed", "stopped"].includes(state);
 
+// A controller may really be running on this computer. fetch refuses this port
+// itself, so a test without its own controller contacts nothing.
+const NOWHERE = "http://127.0.0.1:9";
+const rehearsal = (options) => createMissions({ controllerUrl: NOWHERE, ...options });
+
 /** The simulator's world, with the scene a test wants in place of a fresh one. */
 const withWorld = (world) => async () => ({ ...(await loadToolkit()), simulate: () => world });
 
@@ -54,6 +60,8 @@ async function startController(world, { key = "the-control-key-0", mode = "live"
     let body = "";
     for await (const chunk of request) body += chunk;
     const wanted = JSON.parse(body);
+    if (!Array.isArray(wanted.steps))
+      return send(400, { error: { code: "invalid", message: "Give either steps or a phrase." } });
     controller.moves++;
     const entry = { id: wanted.id, state: "done", result: await world.arm.move(wanted.steps) };
     controller.requests.set(wanted.id, entry);
@@ -86,7 +94,7 @@ function liveMissions(world, controller, options = {}) {
 }
 
 test("a simulated mission runs every step to a verified end", async () => {
-  const missions = createMissions({ simStepMs: 0 });
+  const missions = rehearsal({ simStepMs: 0 });
   const { states, until } = follow(missions);
   assert.equal(states[0].state, "idle");
   const started = missions.start({ mission: "boxes-in", mode: "simulation" });
@@ -119,7 +127,7 @@ test("a simulated mission runs every step to a verified end", async () => {
 });
 
 test("one box reports its own progress", async () => {
-  const missions = createMissions({ simStepMs: 0 });
+  const missions = rehearsal({ simStepMs: 0 });
   const { until } = follow(missions);
   assert.deepEqual(missions.start({ mission: "box-out", mode: "simulation" }).progress, {
     moved: 0, left: 1, total: null, counts: null,
@@ -130,7 +138,7 @@ test("one box reports its own progress", async () => {
 });
 
 test("only one mission runs, and a repeated request doesn't start another", async () => {
-  const missions = createMissions({ simStepMs: 2 });
+  const missions = rehearsal({ simStepMs: 2 });
   const { until } = follow(missions);
   const first = missions.start({ mission: "box-in", mode: "simulation", id: "one" });
   assert.equal(missions.start({ mission: "box-in", mode: "simulation", id: "one" }).id, first.id);
@@ -149,7 +157,7 @@ test("only one mission runs, and a repeated request doesn't start another", asyn
 
 test("a stop ends the mission where it is and never starts another pickup", async () => {
   const world = batchScene(true);
-  const missions = createMissions({ simStepMs: 5, toolkit: withWorld(world) });
+  const missions = rehearsal({ simStepMs: 5, toolkit: withWorld(world) });
   const { until } = follow(missions);
   missions.start({ mission: "boxes-out", mode: "simulation" });
   await until(({ stage }) => stage === "carry");
@@ -169,7 +177,7 @@ test("a stop ends the mission where it is and never starts another pickup", asyn
 test("a failed grasp ends the mission with its reason, and nothing is retried", async () => {
   const world = batchScene(false);
   world.slippery = true;
-  const missions = createMissions({ simStepMs: 0, toolkit: withWorld(world) });
+  const missions = rehearsal({ simStepMs: 0, toolkit: withWorld(world) });
   const { until } = follow(missions);
   missions.start({ mission: "boxes-in", mode: "simulation" });
   const failed = await until(over);
@@ -185,7 +193,7 @@ test("a failed grasp ends the mission with its reason, and nothing is retried", 
 test("a drop waits for a yes, and silence or a no keeps the claw closed", async () => {
   for (const reply of [false, null]) {
     const world = batchScene(false);
-    const missions = createMissions({ simStepMs: 0, promptMs: 60, toolkit: withWorld(world) });
+    const missions = rehearsal({ simStepMs: 0, promptMs: 60, toolkit: withWorld(world) });
     const { until } = follow(missions);
     missions.start({ mission: "boxes-in", mode: "simulation", askDrop: true });
     const { prompt } = await until(({ state }) => state === "waiting");
@@ -206,7 +214,7 @@ test("a drop waits for a yes, and silence or a no keeps the claw closed", async 
 test("a live mission lists what it still needs and moves nothing without it", async () => {
   const missions = createMissions({
     api: null,
-    controllerUrl: "http://127.0.0.1:9",
+    controllerUrl: NOWHERE,
     setupFile: "/nowhere/setup.json",
     inspectEveryMs: 0,
   });
@@ -225,6 +233,19 @@ test("a live mission lists what it still needs and moves nothing without it", as
   const failed = await until(over);
   assert.equal(failed.error.code, "preflight");
   assert.match(failed.error.message, /^Arm controller: /);
+});
+
+test("a controller that holds its port without answering is told from one that isn't running", async () => {
+  // Like a controller that was suspended: connections open and are then dropped.
+  const hung = createServer((request, response) => response.socket.destroy());
+  await new Promise((resolve) => hung.listen(0, "127.0.0.1", resolve));
+  closing.push(() => hung.close());
+  const stuck = createMissions({ controllerUrl: `http://127.0.0.1:${hung.address().port}`, inspectEveryMs: 0 });
+  const controller = async (missions) =>
+    (await missions.list()).live.checks.find(({ id }) => id === "controller").detail;
+  assert.match(await controller(stuck), /holds .* but doesn't answer.*End that process/);
+  assert.match(await controller(rehearsal({ inspectEveryMs: 0 })), /^Not running\. Start it/);
+  await stuck.setKey("a-key-nobody-can-check");
 });
 
 test("a practice controller, a paused arm or a closed claw holds a live mission back", async () => {
@@ -295,6 +316,59 @@ test("a wrong control key fails the first move and stops there", async () => {
   assert.deepEqual(world.moves, []);
 });
 
+test("a pasted control key is checked before it is used, without moving anything", async () => {
+  const world = batchScene(false);
+  const controller = await startController(world);
+  const missions = liveMissions(world, controller, { controllerKey: "" });
+  const check = async () => (await missions.list()).live.checks.find(({ id }) => id === "key");
+  assert.match((await check()).detail, /Paste the control key/);
+  await assert.rejects(missions.setKey("too short"), { status: 400 });
+  await assert.rejects(missions.setKey(undefined), { status: 400 });
+  await assert.rejects(missions.setKey("not-the-right-key-at-all"), {
+    status: 400,
+    message: /isn't the control key/,
+  });
+  assert.equal((await check()).ok, false);
+  assert.equal((await missions.setKey(` ${controller.key}\n`)).state, "idle");
+  assert.equal((await check()).ok, true);
+  assert.equal((await missions.list()).live.ok, true);
+  assert.deepEqual([controller.moves, world.moves.length], [0, 0]);
+
+  // With no controller to ask, the key is kept and the list says what is missing.
+  const alone = rehearsal();
+  await alone.setKey("a-key-nobody-can-check");
+  assert.equal((await alone.list()).live.checks.find(({ id }) => id === "key").ok, true);
+});
+
+const controllerSource = new URL("../../controller/", import.meta.url);
+const skip =
+  existsSync(new URL("src/http.ts", controllerSource)) &&
+  existsSync(new URL("node_modules/zod", controllerSource))
+    ? false
+    : "needs the controller's packages (npm --prefix controller ci)";
+
+test("the real controller tells a wrong key from a right one and stays where it is", { skip }, async () => {
+  const load = (name) => import(new URL(`src/${name}.ts`, controllerSource));
+  const [{ createApi }, { Controller }, { speedLimits }] = await Promise.all(
+    ["http", "controller", "motion"].map(load),
+  );
+  const key = "practice-control-key";
+  const api = createApi({ mode: "dry", keys: { control: key, operator: "practice-operator-key" } });
+  const port = await api.listen(0);
+  api.attach(new Controller(speedLimits(1)));
+  closing.push(() => api.close());
+  const controllerUrl = `http://127.0.0.1:${port}`;
+  const state = async () => (await fetch(`${controllerUrl}/v1/state`)).json();
+  const { toolMm, request } = await state();
+
+  const missions = createMissions({ controllerUrl });
+  await assert.rejects(missions.setKey("practice-operator-key"), /isn't the control key/);
+  await missions.setKey(key);
+  const after = await state();
+  assert.deepEqual(after.toolMm, toolMm);
+  assert.equal(after.request, request, "the check was refused before it became a request");
+});
+
 test("stopping a live mission tells the controller, and closing the dashboard stops it", async () => {
   for (const end of ["stop", "close"]) {
     const world = batchScene(false);
@@ -339,7 +413,7 @@ async function startApp(missions) {
 }
 
 test("anyone can watch a mission, and only the control link can run one", async () => {
-  const missions = createMissions({ simStepMs: 0 });
+  const missions = rehearsal({ simStepMs: 0 });
   const { origin, post } = await startApp(missions);
   const start = { action: "start", mission: "box-in", mode: "simulation" };
   assert.equal((await post("/api/mission", start, "guess")).status, 403);
@@ -354,6 +428,7 @@ test("anyone can watch a mission, and only the control link can run one", async 
   assert.equal(started.status, 202);
   assert.equal((await started.json()).name, "box-in");
   assert.equal((await post("/api/mission", { action: "fly" })).status, 400);
+  assert.equal((await post("/api/mission", { action: "key", key: "short" })).status, 400);
   assert.equal((await post("/api/mission", { action: "answer", prompt: "x", yes: true })).status, 409);
   await follow(missions).until(over);
 
@@ -369,7 +444,7 @@ test("anyone can watch a mission, and only the control link can run one", async 
 });
 
 test("a stop from the Commands tab ends the mission, and other commands wait for it", async () => {
-  const missions = createMissions({ simStepMs: 5 });
+  const missions = rehearsal({ simStepMs: 5 });
   const { post, sent } = await startApp(missions);
   await post("/api/mission", { action: "start", mission: "boxes-in", mode: "simulation" });
   const { until } = follow(missions);

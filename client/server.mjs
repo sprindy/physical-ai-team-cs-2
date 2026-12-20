@@ -28,7 +28,8 @@ Usage: node server.mjs [options]
   --help                 Show this help
 
 Signs in with RUA_API_TOKEN if set, otherwise with your saved rua CLI login.
-Missions on the real arm also need CONTROLLER_KEY, the controller's control key.`;
+Missions also need the controller's control key. Set CONTROLLER_KEY to it, or
+paste it into the Mission tab.`;
 
 async function main() {
   const { values } = parseArgs({
@@ -112,8 +113,8 @@ async function main() {
     console.log("Control links can move the arm. Give them only to people you trust.");
     console.log(
       controllerKey
-        ? "Missions can run on the real arm once the controller is live and enabled."
-        : "Missions run as a simulation only. For the real arm, set CONTROLLER_KEY to the controller's control key.",
+        ? "Missions use the control key in CONTROLLER_KEY."
+        : "Missions need the controller's control key. Paste it into the Mission tab, or set CONTROLLER_KEY.",
     );
     if (!key && !localOnly)
       console.log("Anyone on this network can watch, including the camera.");
@@ -121,6 +122,16 @@ async function main() {
   // A mission left running would keep moving the arm with nobody able to follow it.
   for (const signal of ["SIGINT", "SIGTERM"])
     process.once(signal, () => void missions.close().finally(() => process.exit(0)));
+  // In Node.js 24, fetch sets a socket option on a connection the other side has
+  // already reset, and throws outside the request. The request still fails as it
+  // should, so that one error must not end the dashboard in the middle of a
+  // mission. Anything else ends it as before, after stopping the mission.
+  process.on("uncaughtException", (error) => {
+    if (error?.syscall === "setTypeOfService")
+      return console.error("A connection was reset as it opened. Carrying on.");
+    console.error(error);
+    void missions.close().finally(() => process.exit(1));
+  });
 }
 
 main().catch((error) => {

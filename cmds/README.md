@@ -11,7 +11,7 @@ once. The commands reuse the task dependencies. No additional install is needed.
 | `node cmds/run.js box-out` | [`$box-out`](../.agents/skills/box-out/SKILL.md) | One inside box onto clear table |
 
 The dashboard's [Mission tab](../client/README.md#run-a-mission) runs the same
-four commands, simulated or live, and shows each step and the result.
+four commands on the arm and shows each step and the result.
 
 **Simulation is the default.** Each invocation starts a fresh scene with
 two boxes for a batch or one for a single transfer. Run `npm --prefix cmds test`

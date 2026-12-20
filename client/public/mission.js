@@ -16,15 +16,13 @@ const LOOK_EVERY_MS = 3_000;
 const SEND_TIMEOUT_MS = 6_000;
 const STOP_ATTEMPTS = 6;
 const CUTOFF = "Use the power cutoff if the arm is still moving.";
-const MODES = { simulation: "Simulation", live: "Real arm" };
 const ENDINGS = { done: "complete", failed: "ended early", stopped: "stopped" };
 
 export function createMissionPanel(container, { onChange = () => {} } = {}) {
   let control = null; // The last answer from GET /api/mission.
   let mission = { state: "idle", history: [] };
   let heardAt = performance.now(); // When `mission` arrived, to keep its clocks going.
-  let mode = "simulation";
-  const askDrop = { simulation: false, live: true };
+  let askDrop = true;
   let sending = false;
   let timer = null;
   let ticker = null;
@@ -80,29 +78,31 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   const stopStatus = el("p", { class: "problem", role: "alert" });
   const stopBar = el("div", { class: "stop-bar" }, stop, stopStatus);
 
-  const switches = Object.entries(MODES).map(([value, label]) => {
-    const input = el("input", { type: "radio", name: "mission-mode", id: `mode-${value}`, value });
-    input.addEventListener("change", () => {
-      mode = value;
-      render();
-    });
-    return { value, input, node: el("label", { for: `mode-${value}` }, input, label) };
-  });
   const dropBox = el("input", { type: "checkbox", id: "ask-drop" });
   const cards = el("div", { class: "missions" });
   const reason = el("p", { class: "hint", role: "status" });
   const problem = el("p", { class: "problem", role: "alert" });
+  // What the arm still needs comes before the buttons it holds back.
+  const checksTitle = el("strong");
   const checks = el("ul", { class: "checks" });
-  const checklist = el("div", { class: "checklist" }, el("h2", {}, "Before the real arm moves"), checks);
+  const keyField = el("input", {
+    id: "controller-key",
+    type: "password",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: "Control key from the controller's terminal",
+    "aria-label": "Control key from the controller's terminal",
+  });
+  const keyForm = el("form", { class: "key-form" }, keyField, el("button", {}, "Use this key"));
+  const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, keyForm);
   const launcher = el(
     "div",
     { class: "launcher" },
     el("h2", {}, "Start a mission"),
-    el("div", { class: "segmented", role: "radiogroup", "aria-label": "Where to run it" }, ...switches.map(({ node }) => node)),
+    checklist,
     cards,
     el("label", { for: "ask-drop", class: "check" }, dropBox, "Ask me before each box is put down"),
     reason,
-    checklist,
   );
 
   const log = el("ol", { class: "activity mission-log" });
@@ -144,8 +144,8 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     void look();
   }
 
-  const start = (name, where = mode, confirmDrops = askDrop[where]) =>
-    send({ action: "start", mission: name, mode: where, askDrop: confirmDrops, id: createId() });
+  const start = (name, confirmDrops = askDrop) =>
+    send({ action: "start", mission: name, mode: "live", askDrop: confirmDrops, id: createId() });
   const answer = (reply) =>
     mission.prompt && send({ action: "answer", prompt: mission.prompt.id, yes: reply });
 
@@ -157,10 +157,16 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   });
   yes.addEventListener("click", () => void answer(true));
   no.addEventListener("click", () => void answer(false));
-  again.addEventListener("click", () => void start(mission.name, mission.mode, mission.askDrop));
+  again.addEventListener("click", () => void start(mission.name, mission.askDrop));
   clear.addEventListener("click", () => void send({ action: "dismiss" }));
   dropBox.addEventListener("change", () => {
-    askDrop[mode] = dropBox.checked;
+    askDrop = dropBox.checked;
+  });
+  keyForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!keyField.value.trim()) return;
+    await send({ action: "key", key: keyField.value });
+    if (!problem.textContent) keyField.value = "";
   });
 
   const showCards = createList(cards, (offered) => {
@@ -173,7 +179,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     button.addEventListener("click", () => void start(offered.name));
     return {
       node: button,
-      update: (current) => (button.disabled = sending || Boolean(describeLaunch(control, current, mode))),
+      update: (current) => (button.disabled = sending || Boolean(describeLaunch(control, current, "live"))),
     };
   });
 
@@ -195,7 +201,8 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     node: el("li", {}, el("div", {}, el("span", {}, text), el("time", {}, clockTime(at)))),
   }));
   const showEarlier = createList(earlier, (entry) => {
-    const outcome = `${MODES[entry.mode]}, ${ENDINGS[entry.state]}, ${entry.moved} moved`;
+    const where = entry.mode === "simulation" ? "Simulation, " : "";
+    const outcome = `${where}${ENDINGS[entry.state]}, ${entry.moved} moved`.replace(/^./, (c) => c.toUpperCase());
     const node = el(
       "li",
       { "data-state": entry.state === "done" ? "done" : "failed" },
@@ -212,9 +219,9 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     icon.setAttribute("href", `#${active && mission.state !== "waiting" ? "busy" : level}`);
     setText(title, headline);
     setText(detail, words);
-    badge.hidden = !mission.mode;
-    badge.dataset.mode = mission.mode ?? "";
-    setText(badge, MODES[mission.mode] ?? "");
+    // Every mission started here runs on the arm. Only a rehearsal says otherwise.
+    badge.hidden = mission.mode !== "simulation";
+    setText(badge, "Simulation");
     ending.hidden = !ended;
     setText(advice, missionAdvice(mission));
     again.hidden = clear.hidden = !canSend();
@@ -277,27 +284,28 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     if (mission.stop === "unconfirmed") setText(stopStatus, `STOP NOT CONFIRMED. ${CUTOFF}`);
 
     launcher.hidden = active;
-    for (const { value, input } of switches) {
-      input.checked = value === mode;
-      input.disabled = !canSend();
-    }
-    dropBox.checked = askDrop[mode];
+    dropBox.checked = askDrop;
     dropBox.disabled = !canSend();
     showCards(control?.missions ?? [], ({ name }) => name);
-    const single = describeLaunch(control, { batch: false }, mode);
-    const batch = describeLaunch(control, { batch: true }, mode);
-    checklist.hidden = mode !== "live" || !control?.simulation;
-    // The list under it already says what is missing, so this only points there.
-    const listed = !checklist.hidden && canSend();
+    // What is missing first, so a greyed-out button is never left unexplained.
+    const listed = [...(control?.live.checks ?? [])].sort((a, b) => a.ok - b.ok);
+    const missing = listed.filter(({ ok }) => !ok);
+    const blocking = missing.filter(({ needs }) => needs === "all");
+    checklist.hidden = !control;
+    checklist.dataset.level = blocking.length ? "warn" : missing.length ? "idle" : "good";
     setText(
-      reason,
-      listed
-        ? single
-          ? "The real arm isn't ready for a mission yet. The list below says what is missing."
-          : batch && "The all-box missions aren't ready yet. The list below says what is missing."
-        : single || (batch && `The all-box missions wait for this. ${batch}`) || "",
+      checksTitle,
+      blocking.length
+        ? "The arm can't start a mission yet"
+        : missing.length
+          ? "Ready for one box at a time"
+          : "The arm is ready",
     );
-    showChecks(control?.live.checks ?? [], ({ id }) => id);
+    showChecks(listed, ({ id }) => id);
+    const wrongKey = mission.error?.code === "forbidden";
+    keyForm.hidden = !canSend() || !(wrongKey || missing.some(({ id }) => id === "key"));
+    // The list already says what is missing. This is for what it can't know.
+    setText(reason, canSend() ? "" : describeLaunch(control, { batch: false }, "live"));
 
     const lines = [...(mission.log ?? [])].reverse();
     logTitle.hidden = lines.length === 0;

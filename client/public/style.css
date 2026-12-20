@@ -235,7 +235,6 @@ symbol .arc { stroke: var(--level); stroke-width: 3; }
 .mission-card[data-state="starting"] svg, .mission-card[data-state="running"] svg { animation: spin 1.1s linear infinite; }
 @keyframes spin { to { rotate: 360deg; } }
 .mode-badge { flex: none; margin-left: auto; padding: .15rem .6rem; border-radius: 999px; box-shadow: inset 0 0 0 1.5px currentColor; font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
-.mode-badge[data-mode="live"] { background: var(--warn); color: var(--on-warn); box-shadow: none; }
 .ending { margin-top: .8rem; }
 .advice:empty { display: none; }
 .ending .row { margin-top: .8rem; }
@@ -276,12 +275,6 @@ symbol .arc { stroke: var(--level); stroke-width: 3; }
 #mission .stop-bar { margin-top: 0; }
 
 .launcher h2 { margin-bottom: .6rem; font-size: 1.05rem; }
-.segmented { display: inline-flex; border-radius: 8px; box-shadow: inset 0 0 0 2px var(--mat); overflow: hidden; }
-.segmented label { padding: .4rem 1rem; font-weight: 600; cursor: pointer; }
-.segmented input { position: absolute; opacity: 0; pointer-events: none; }
-.segmented label:has(:checked) { background: var(--mat); color: #fff; }
-.segmented label:has(:disabled) { cursor: not-allowed; opacity: .55; }
-.segmented label:has(:focus-visible) { outline: 3px solid var(--filament); outline-offset: -3px; }
 .missions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-top: .9rem; }
 .mission { display: grid; align-content: start; gap: .2rem; padding: .8rem .9rem; border-radius: 10px; text-align: left; }
 .mission[data-to="out"] { background: var(--away); }
@@ -289,7 +282,10 @@ symbol .arc { stroke: var(--level); stroke-width: 3; }
 .mission span { font-size: .88rem; font-weight: 400; opacity: .92; }
 .check { display: flex; gap: .5rem; align-items: center; margin-top: .9rem; }
 .check input { width: 1.1rem; height: 1.1rem; padding: 0; accent-color: var(--mat); }
-.checklist { margin-top: 1.25rem; }
+.checklist { padding: .8rem 1rem .35rem; border-radius: 10px; background: var(--card); border-left: 6px solid var(--level); }
+.checklist > strong { display: block; margin-bottom: .45rem; font-size: 1.05rem; }
+.key-form { display: flex; gap: .5rem; margin: .55rem 0 .5rem; }
+.key-form input { flex: 1; }
 .checks { margin: 0; padding: 0; list-style: none; font-size: .92rem; }
 .checks li { display: grid; grid-template-columns: 1.3rem minmax(6rem, 9rem) minmax(0, 1fr); gap: 0 .5rem; padding: .45rem 0; border-top: 1px solid var(--line); }
 .checks li::before { content: "✓"; color: var(--good); font-weight: 700; }

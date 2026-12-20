@@ -3,6 +3,7 @@
 // runs at a time. It never retries a move and can't turn the motors on or off:
 // the controller owns the arm, and whoever supervises it owns the power.
 import { randomUUID } from "node:crypto";
+import { request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const SIM_STEP_MS = 300; // A simulated move takes this long, so people can follow it.
@@ -74,6 +75,32 @@ export async function loadToolkit() {
 
 const failure = (code, message) => Object.assign(new Error(message), { code });
 
+/**
+ * One request to the controller, answered with its status and JSON. Not fetch:
+ * in Node.js 24 that throws outside the request when a connection is reset as
+ * it opens, which a controller that has stopped answering does.
+ */
+function askController(url, { method = "GET", headers = {}, body, timeoutMs = 2_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const sent = request(url, { method, headers, agent: false, timeout: timeoutMs }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => (text += chunk));
+      response.on("error", reject);
+      response.on("end", () => {
+        let json = null;
+        try {
+          json = JSON.parse(text);
+        } catch {}
+        resolve({ status: response.statusCode, json });
+      });
+    });
+    sent.on("timeout", () => sent.destroy(failure("ETIMEDOUT", "The controller took too long to answer.")));
+    sent.on("error", reject);
+    sent.end(body);
+  });
+}
+
 /** What the page shows once a command has ended well, whichever command it was. */
 function summarize(result, mission) {
   if (mission.batch) {
@@ -94,8 +121,9 @@ function summarize(result, mission) {
 
 /**
  * `api` and `robot` are the dashboard's own view of RUA, used for the cameras.
- * Without them only the simulation runs. `controllerKey` is the control key of
- * ../controller, which can move and stop the arm but not power it.
+ * Without them only a rehearsal on the simulated table runs, which the tests and
+ * the API use. `controllerKey` is the control key of ../controller, which can
+ * move and stop the arm but not power it. It can also be given later, with setKey.
  */
 export function createMissions({
   api = null,
@@ -114,6 +142,7 @@ export function createMissions({
   const watching = new Set();
   let lastFrame = 0;
   let tools = null;
+  let key = controllerKey; // Can also be pasted into the page, as it changes with each controller start.
   let run = null; // The mission running now, or the last one until it is dismissed.
   let history = [];
   let inspected = null;
@@ -173,13 +202,17 @@ export function createMissions({
 
   async function readController() {
     try {
-      const response = await fetch(`${controllerUrl}/v1/state`, {
-        signal: AbortSignal.timeout(2_000),
-      });
-      const body = await response.json();
-      return response.ok ? { state: body } : { problem: body.error?.message ?? null };
-    } catch {
-      return { problem: null };
+      const { status, json } = await askController(`${controllerUrl}/v1/state`);
+      if (status === 200 && json) return { state: json };
+      return { problem: json?.error?.message ?? "It answered, but not with the arm's state." };
+    } catch (error) {
+      // Nothing listening is the usual case. Anything else holds the port.
+      return {
+        problem:
+          error.code === "ECONNREFUSED"
+            ? `Not running. Start it in controller/ with: npm run live, then type enable in its terminal.`
+            : `Something holds ${controllerUrl} but doesn't answer. A controller that was suspended or lost its terminal does that. End that process, then start it again in controller/ with: npm run live`,
+      };
     }
   }
 
@@ -191,13 +224,7 @@ export function createMissions({
 
     const { state, problem } = await readController();
     const live = state?.mode === "live";
-    if (!state)
-      add(
-        "controller",
-        "Arm controller",
-        false,
-        problem ?? `Not answering at ${controllerUrl}. Start it in controller/ with: npm run live`,
-      );
+    if (!state) add("controller", "Arm controller", false, problem);
     else if (!live)
       add(
         "controller",
@@ -242,10 +269,10 @@ export function createMissions({
     add(
       "key",
       "Control key",
-      controllerKey,
-      controllerKey
-        ? "CONTROLLER_KEY is set."
-        : "Start the dashboard with CONTROLLER_KEY set to the controller's control key.",
+      key,
+      key
+        ? "Set."
+        : "Paste the control key that the controller printed when it started. It changes at each start, unless both were started with the same CONTROLLER_KEY.",
     );
 
     let setup = null;
@@ -255,7 +282,12 @@ export function createMissions({
       add("setup", "Taught poses", true, `Grip and ${setup.look.length} poses to look from.`);
     } catch (error) {
       setup = null;
-      add("setup", "Taught poses", false, error.message);
+      add(
+        "setup",
+        "Taught poses",
+        false,
+        `${error.message} (in tasks/). The arm has to be shown its grip and where to look once. See "Teach the robot once" in tasks/README.md.`,
+      );
     }
 
     let cameras = null;
@@ -279,10 +311,7 @@ export function createMissions({
         add("wrist", "Arm camera", false, error.message);
       }
 
-    const arm =
-      live && controllerKey
-        ? kit.connectArm({ url: controllerUrl, key: controllerKey, mode: "live" })
-        : null;
+    const arm = live && key ? kit.connectArm({ url: controllerUrl, key, mode: "live" }) : null;
     return { checks, arm, cameras, setup };
   }
 
@@ -516,6 +545,34 @@ export function createMissions({
       if (!isActive() || !run.settle || run.view.prompt?.id !== prompt)
         throw new MissionError(409, "That question is no longer open.");
       run.settle(yes, yes ? "Confirmed." : "Declined.");
+      return snapshot();
+    },
+
+    /**
+     * Takes the controller's control key from whoever holds the control link. A
+     * move with nothing in it tells a wrong key (403) from a right one (400), and
+     * is refused before it reaches the arm either way.
+     */
+    async setKey(given) {
+      const text = typeof given === "string" ? given.trim() : "";
+      if (text.length < 16 || text.length > 128 || /\s/.test(text))
+        throw new MissionError(400, "Paste the control key exactly as the controller printed it.");
+      if (isActive()) throw new MissionError(409, "Stop the mission first.");
+      const status = await askController(`${controllerUrl}/v1/moves`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-control-key": text },
+        body: "{}",
+      }).then(
+        (answer) => answer.status,
+        () => null, // No controller to ask. The list says so.
+      );
+      if (status === 403)
+        throw new MissionError(
+          400,
+          "That isn't the control key of the controller that is running. Copy it again from its terminal.",
+        );
+      key = text;
+      inspectedAt = -Infinity;
       return snapshot();
     },
 
