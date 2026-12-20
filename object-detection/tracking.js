@@ -122,7 +122,10 @@ function carton(points, unit, sample, preview) {
   return best;
 }
 
-const isDark = (r, g, b) => Math.max(r, g, b) < 85;
+// Measured on this table from both cameras: the pad reads 18 to 43 and the
+// arm's shadow 50 to 130. A higher limit joins the shadow to the pad, which
+// then has no outline, and makes shadowed table pass for pad in a close view.
+const isDark = (r, g, b) => Math.max(r, g, b) < 50;
 
 // The carton's printed colors. White is 1 and blue is 2 in `colors`.
 function cartonMasks({ data, width, height }) {

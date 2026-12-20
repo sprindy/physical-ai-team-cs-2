@@ -23,15 +23,15 @@ import { locate, locateBoxes, shrink, surface } from "./vision.js";
 // units wide and 2 long, so a unit is close to 4 cm.
 const TEST_MOVE_MM = 10;
 const LONGEST_CORRECTION_MM = 20;
-const MOST_CORRECTIONS = 8;
+const MOST_CORRECTIONS = 12;
 const MOST_TURNS = 6;
 const LONGEST_TURN = 30;
-const CENTERED = 0.1;
+const CENTERED = 0.15; // Of a unit, about 5 mm. The open jaws leave more room than that.
 const STRAIGHT = 4; // Degrees
 const JAW_ROOM = 0.5; // Space the open jaws need on each side of a box.
 const SPOT_ROOM = 0.35; // Clear space around a placed box, as far out as `around` looks.
 const DROP_GAP_MM = 3;
-const HEIGHT_OFF_MM = 5;
+const HEIGHT_OFF_MM = 8; // The arm settles a few mm from where it is sent.
 const LONGEST_SHIFT_MM = 100; // The controller's limit per axis.
 const HOLDING = 0.05; // A claw open wider than this after closing has something in it.
 const SAME_BOX_MM = 25; // A box seen this close to where one was put down is that box.
@@ -73,12 +73,16 @@ async function shift(run, by) {
 
 /** Straight up or down to a height the arm reports, never one guessed from a picture. */
 async function goToHeight(run, mm) {
-  const { toolMm } = await readArm(run);
+  let { toolMm } = await readArm(run);
   if (Math.abs(mm - toolMm[2]) <= 1) return;
-  await shift(run, { z: mm - toolMm[2] });
-  const { toolMm: reached } = await readArm(run);
-  if (Math.abs(mm - reached[2]) > HEIGHT_OFF_MM)
-    throw new TaskError("height", `The claw is at ${reached[2]} mm, not ${Math.round(mm)} mm.`);
+  // The real arm stops about 5 mm short of a 100 mm move, so it is sent the
+  // rest of the way, and once more, before the height is judged.
+  for (let tries = 0; tries < 3 && Math.abs(mm - toolMm[2]) > 2; tries++) {
+    await shift(run, { z: mm - toolMm[2] });
+    ({ toolMm } = await readArm(run));
+  }
+  if (Math.abs(mm - toolMm[2]) > HEIGHT_OFF_MM)
+    throw new TaskError("height", `The claw is at ${toolMm[2]} mm, not ${Math.round(mm)} mm.`);
 }
 
 const nearestStop = (stops, azimuth) =>
@@ -143,9 +147,12 @@ export function isClear({ image, boxes }, zone, grasp) {
   // A carton the detector misses still shows its printed colors here.
   const { visible, dark, light, colored } = surface(image, spot);
   if (visible < 0.98) return false;
+  // Table in the arm's shadow is neither light nor dark, so clear table is
+  // whatever shows no pad and no printed colors. Lines and seams in the table
+  // and creases in the pad take up a few points in a hundred.
   return zone === "in"
-    ? dark >= 0.88 && light <= 0.02 && colored <= 0.06
-    : light >= 0.9 && dark <= 0.03 && colored <= 0.03;
+    ? dark >= 0.85 && light <= 0.02 && colored <= 0.06
+    : dark <= 0.05 && colored <= 0.05;
 }
 
 export async function lookOverhead(run) {
@@ -257,7 +264,9 @@ async function search(run, { zone = null, spot: spotZone = null, overview, avoid
     }
     // The batch inventory already identified a source. An unsuccessful
     // full sweep means we can't reach it or have nowhere to put it.
-    if (overview) throw nothing();
+    // With a box in sight and every place looked at, there is nowhere to put
+    // it. Going round again would only keep the arm busy.
+    if (overview || target) throw nothing();
     first = run.at;
   }
 }
