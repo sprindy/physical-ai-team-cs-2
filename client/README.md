@@ -31,12 +31,30 @@ Run `node server.mjs --help` for options, such as picking one of several robots.
 Open the Watch link on the Readings tab. Start the phone stream with the
 label `overhead` using the [RUA phone setup](https://github.com/Hebbian-Robotics/rua/blob/main/docs/cameras.md#add-a-phone).
 Keep the phone unlocked. The dashboard discovers camera changes every five
-seconds. On wide screens, the iPhone view sits beside a rotating 3D reference of the
-five cartons. Drag the model or use Rotate to change the viewing angle.
-Reset restores the initial view. The gold carton is the one lying on its side
-in the reference photo. Positions are illustrative and do not track the live
-camera or provide robot coordinates. The wrist view and other cameras appear
-below. Panels stack on phones.
+seconds. The wrist view and other cameras appear below the iPhone preview and
+the pad map. Panels stack on phones.
+
+### Track the five LED boxes
+
+Keep the entire dark rectangular pad and the red and blue ends of the cartons
+visible against a light tabletop. The browser analyzes each decoded overhead
+frame locally. Matching numbers identify the same detection on the video and
+in the rotatable 3D view. Reset restores the camera-facing orientation.
+
+- Green means the estimated center is on the target pad. Amber means outside.
+  Purple indicates a center within roughly 3% of the pad’s characteristic
+  length (square root of its image area) from an edge.
+- Missing detections disappear. The map clears if the pad is lost, the phone
+  disconnects or frames stop arriving for four seconds.
+- The model estimates center positions relative to the pad in image space.
+  Height is illustrative. Perspective, occlusion, lighting, dark objects and
+  similar packaging can affect the result. Numbers may change after crossing
+  or occlusion. An inside center does not establish full containment or safe
+  robot clearance. These estimates never control the arm.
+
+`public/tracking.js` finds the pad and up to five package faces using color and
+geometry. `public/scene.js` draws the overlay and projected scene. No additional
+dependencies, separate detector service or camera requests are needed.
 
 Each view requests a JPEG about once a second. Live means the dashboard has
 received a recent frame. The two views are not synchronized. A stalled feed

@@ -164,3 +164,6 @@ figcaption { justify-content: space-between; flex-wrap: wrap; }
 #mats { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 19rem)); }
 [data-tab="commands"] #stage { display: grid; grid-template-columns: minmax(0, 1fr); }
 [data-tab="commands"] #cameras { grid-row: 2; }
+
+.pad-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+#stage > section { margin-top: 0; }

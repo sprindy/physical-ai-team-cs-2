@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { projectArm, projectJob } from "../lib/project.mjs";
 import {
   cameraViews,
-  projectBoxes,
   describeArm,
   describeControl,
   describeJob,
@@ -139,16 +138,4 @@ test("overhead and wrist lead the camera grid regardless of connection order", (
   assert.deepEqual(cameraViews(cameras), [cameras[2], cameras[1], cameras[0]]);
   assert.deepEqual(cameraViews(cameras.slice(0, 2)), [cameras[1], cameras[0]]);
   assert.deepEqual(cameraViews([]), []);
-});
-
-test("the five reference cartons stay in frame through a full orbit", () => {
-  for (let angle = -180; angle <= 180; angle += 5) {
-    const { boxes } = projectBoxes(angle);
-    assert.equal(boxes.length, 5);
-    assert.deepEqual(boxes.filter((box) => box.flat).map((box) => box.id), [5]);
-    for (const box of boxes) {
-      for (const [x, y] of [...box.base, ...box.top])
-        assert.ok(x > 0 && x < 1000 && y > 0 && y < 680);
-    }
-  }
 });

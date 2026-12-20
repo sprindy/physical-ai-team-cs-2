@@ -11,6 +11,8 @@ const FILES = {
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/commands.js": ["commands.js", "text/javascript; charset=utf-8"],
   "/dom.js": ["dom.js", "text/javascript; charset=utf-8"],
+  "/tracking.js": ["tracking.js", "text/javascript; charset=utf-8"],
+  "/scene.js": ["scene.js", "text/javascript; charset=utf-8"],
   "/view.js": ["view.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
   "/icon.svg": ["icon.svg", "image/svg+xml"],
