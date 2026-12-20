@@ -3,6 +3,8 @@ import { createCommandPanel } from "./commands.js";
 import { api, controlKey, createList, el, setText } from "./dom.js";
 import {
   cameraViews,
+  drawArmTracker,
+  sessionDisplay,
   describeArm,
   describeJob,
   describeLink,
@@ -153,18 +155,24 @@ function createMat({ id }) {
       },
     ]),
   );
-  const svg = el(
-    "svg:svg",
-    { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Pose of ${id} from above and from the side` },
-    el("svg:path", { class: "grid", d: lines.join("") }),
-    el("svg:path", { class: "fold", d: `M0 ${above}H${width}` }),
-    el("svg:path", { class: "table", d: `M0 ${table}H${width}` }),
-    el("svg:text", { x: 26, y: 54 }, "From above"),
-    el("svg:text", { x: 26, y: above + 54 }, "From the side"),
-    el("svg:text", { x: width - 26, y: table + 38, "text-anchor": "end" }, "Squares are 50 mm"),
-    ...Object.values(parts).flatMap(({ arm, joints, tool }) => [arm, joints, tool]),
-  );
-  const node = el("div", { class: "mat" }, svg);
+  const views = Object.entries(parts).map(([view, { arm, joints, tool }]) => {
+    const profile = view === "side";
+    // Keep both projections at the same scale, with the table near the bottom.
+    const top = profile ? height - above : 0;
+    const title = profile ? "From the side" : "From above";
+    return el(
+      "svg:svg",
+      { viewBox: `0 ${top} ${width} ${above}`, role: "img", "aria-label": `${title} · ${id}` },
+      el("svg:path", { class: "grid", d: lines.join("") }),
+      ...(profile ? [
+        el("svg:path", { class: "table", d: `M0 ${table}H${width}` }),
+        el("svg:text", { x: width - 26, y: table + 38, "text-anchor": "end" }, "Squares are 50 mm"),
+      ] : []),
+      arm, joints, tool,
+      el("svg:text", { x: 26, y: top + 54 }, title),
+    );
+  });
+  const node = el("div", { class: "mat" }, ...views);
   return {
     node,
     update(arm) {
@@ -342,7 +350,31 @@ const showJoints = createList($("joints"), createJoints);
 const showFacts = createList($("facts"), createFacts);
 const commandPanel = createCommandPanel($("commands"));
 
+let feedbackAt = -Infinity;
+function renderArm() {
+  const age = performance.now() - feedbackAt;
+  const arm = live.connected && !document.hidden && !live.telemetry?.error
+    ? live.telemetry?.arms?.[0] : null;
+  const pose = drawArmTracker($("arm-scene"), arm, age);
+  setText($("arm-state"), pose ? "Live" : "Unavailable");
+  setText($("arm-position"), pose ?? "Waiting for fresh arm data");
+}
+
+function clearArm() {
+  feedbackAt = -Infinity;
+  renderArm();
+}
+
+let sessionAt = -Infinity;
+function renderSession() {
+  const fresh = live.connected && performance.now() - sessionAt < 10000;
+  const { names, note } = sessionDisplay(fresh ? live.status?.session : null);
+  setText($("operator-names"), names);
+  setText($("operator-note"), note);
+}
+
 function render() {
+  renderSession();
   const { telemetry, status } = live;
   const arms = telemetry?.arms ?? [];
   const several = arms.length > 1;
@@ -384,8 +416,20 @@ function connect() {
       handle(JSON.parse(data));
       render();
     });
-  on("telemetry", (data) => (live.telemetry = data));
-  on("status", (data) => (live.status = data));
+  on("telemetry", (data) => {
+    live.telemetry = data;
+    feedbackAt = performance.now();
+    renderArm();
+  });
+  on("status", (data) => {
+    sessionAt = performance.now();
+    live.status = data;
+  });
+  source.onerror = () => {
+    clearArm();
+    sessionAt = -Infinity;
+    renderSession();
+  };
   on("activity", commandPanel.setActivity);
   on("watching", (count) =>
     setText(
@@ -414,6 +458,8 @@ async function checkConnection() {
 // Hidden tabs stop listening, so a forgotten tab costs the robot nothing.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    sessionAt = -Infinity;
+    clearArm();
     tracking.clear();
     source?.close();
     source = null;
@@ -446,6 +492,9 @@ for (const tab of tabs) {
 }
 openTab(controlKey ? $("tab-commands") : $("tab-readings"));
 addEventListener("hashchange", () => location.reload());
+setInterval(renderSession, 1000);
+setInterval(renderArm, 1000);
+renderArm();
 setInterval(checkConnection, 1_000);
 if (!document.hidden) connect();
 render();

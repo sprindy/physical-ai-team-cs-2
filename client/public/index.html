@@ -21,7 +21,14 @@
       <p id="watching"></p>
     </header>
     <main>
-      <div id="arms-status" role="status"></div>
+      <div class="robot-summary">
+        <div id="arms-status" role="status"></div>
+        <aside id="operators" role="status" aria-atomic="true">
+          <p>Control session</p>
+          <strong id="operator-names">Checking…</strong>
+          <p id="operator-note"></p>
+        </aside>
+      </div>
       <div id="tabs" role="tablist" aria-label="Dashboard">
         <button id="tab-readings" type="button" role="tab" aria-controls="readings">Readings</button>
         <button id="tab-commands" type="button" role="tab" aria-controls="commands">Commands</button>
@@ -44,6 +51,12 @@
               <input type="range" id="orbit" min="-180" max="180" value="0" />
               <button id="reset-scene" type="button">Reset</button>
             </div>
+          </figure>
+          <figure id="arm-track">
+            <canvas id="arm-scene" class="screen" width="800" height="600" aria-label="Live arm pose relative to robot base"></canvas>
+            <figcaption><strong>Arm tracking</strong><span id="arm-state">Waiting</span></figcaption>
+            <p id="arm-position">Waiting for feedback</p>
+            <p class="arm-reference">Gripper · mm from robot base</p>
           </figure>
           <section id="cameras" aria-label="Wrist and other cameras"></section>
           <div id="mats"></div>

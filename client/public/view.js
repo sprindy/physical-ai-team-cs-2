@@ -213,3 +213,93 @@ export function cameraViews(cameras) {
     name === "overhead" ? 0 : /(^|_)wrist$/.test(name) ? 1 : 2;
   return [...cameras].sort((a, b) => rank(a) - rank(b));
 }
+
+export function sessionDisplay(session) {
+  if (!session) return { names: "Unknown", note: "Waiting for session data" };
+  if (["none", "ended"].includes(session.state))
+    return { names: "No active session", note: "No connected clients" };
+  const clients = session.clients;
+  if (!clients.length)
+    return { names: "Nobody connected", note: "No connected clients" };
+  return {
+    names: clients.join(" · "),
+    note: `${clients.length} connected · Command sender unknown`,
+  };
+}
+
+// The arm's origin is the robot base. Camera pixels have no metric transform.
+export function trackedPose(arm, elapsed) {
+  const point = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+  if (!arm || !Number.isFinite(arm.sampleAgeMs) || !Number.isFinite(elapsed) ||
+      isStale({ ...arm, sampleAgeMs: arm.sampleAgeMs + elapsed })) return null;
+  const { points, position } = arm.tool ?? {};
+  if (!point(position) || !Array.isArray(points) || points.length < 2 || !points.every(point))
+    return null;
+  return { points, position };
+}
+
+export function drawArmTracker(canvas, arm, elapsed) {
+  const ctx = canvas.getContext("2d");
+  const pose = trackedPose(arm, elapsed);
+  ctx.fillStyle = "#102923";
+  ctx.fillRect(0, 0, 800, 600);
+  ctx.textAlign = "center";
+  ctx.font = "500 30px system-ui";
+  ctx.fillStyle = "#d9ede5";
+  if (!pose) {
+    ctx.fillText("Waiting for arm feedback", 400, 300);
+    return null;
+  }
+  const { points, position } = pose;
+  const origin = [0, 0, 0];
+  const foot = [position[0], position[1], 0];
+  const project = ([x, y, z]) => [.82*x - .56*y, .26*x + .37*y - .86*z];
+  const scale = Math.min(1, ...[...points, foot, position].map(p => {
+    const [x, y] = project(p);
+    return Math.min(310 / (Math.abs(x) || 1), (y < 0 ? 355 : 134) / (Math.abs(y) || 1));
+  }));
+  function screen(p) {
+    const [x, y] = project(p);
+    return [360 + scale*x, 410 + scale*y];
+  }
+  function path(vertices, color, width) {
+    ctx.beginPath();
+    for (const p of vertices) ctx.lineTo(...screen(p));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+  function dot(p, radius, color) {
+    ctx.beginPath();
+    ctx.arc(...screen(p), radius, 0, Math.PI*2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (let n = -300; n <= 300; n += 50) {
+    path([[n,-300,0],[n,300,0]], "#25473e", 2);
+    path([[-300,n,0],[300,n,0]], "#25473e", 2);
+  }
+  for (const [i, label] of ["X","Y","Z"].entries()) {
+    const tip = [0,0,0];
+    tip[i] = 300;
+    path([origin,tip], "#80b7a6", 3);
+    ctx.fillStyle = "#bddece";
+    const [x,y] = screen(tip);
+    ctx.fillText(label, x - 17, y - 12);
+  }
+  ctx.setLineDash([8,10]);
+  path([foot,position], "#79f3cc", 4);
+  ctx.setLineDash([]);
+  dot(foot, 9, "#79f3cc");
+  const links = [origin,...points];
+  path(links, "#09201c", 34);
+  path(links, "#ffc83d", 20);
+  for (const p of links) {
+    dot(p, 18, "#fff3c7");
+    dot(p, 10, "#17382e");
+  }
+  dot(position, 23, "#79f3cc");
+  dot(position, 10, "#103328");
+  return position.map((v,i) => "XYZ"[i] + " " + Math.round(v)).join("  ·  ");
+}

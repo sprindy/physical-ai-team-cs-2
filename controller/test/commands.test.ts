@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, maxActions, so101Joints } from "../src/actions.ts";
 import { commands, isStop, listCommands, parseCommands } from "../src/commands.ts";
 import { Controller } from "../src/controller.ts";
-import { estimate, plan, radians, speedLimits, travelTime, withArmSpeed } from "../src/motion.ts";
+import { estimate, plan, radians, speedLimits, startupLimits, travelTime, withArmSpeed } from "../src/motion.ts";
 import { address, listen, send } from "../src/socket.ts";
 
 const start = {
@@ -363,4 +363,15 @@ test("a crashed controller does not block the next one, a running one does", asy
 
 test("a phrase has room for as many actions as a move", () => {
   assert.equal(parseCommands(Array(maxActions).fill("open").join(", ")).length, maxActions);
+});
+
+test("fast startup reduces planned arm travel time without changing the claw", () => {
+  assert.deepEqual(startupLimits(), speed);
+  assert.deepEqual(startupLimits("0.5"), speedLimits(0.5));
+  assert.throws(() => startupLimits("0.5", true), /either/);
+  const fast = startupLimits(undefined, true);
+  assert.deepEqual(fast, { arm: radians(12), claw: speed.claw });
+  const duration = (limits: typeof fast) =>
+    estimate(plan([{ turn: { wrist_roll: 10 } }], start, limits).job, start).seconds;
+  assert.ok(duration(fast) < duration(speed));
 });

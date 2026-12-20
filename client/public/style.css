@@ -52,7 +52,7 @@ symbol .ring { fill: none; stroke: var(--level); stroke-width: 3; }
 [data-level="idle"] { --level: var(--muted); }
 
 /* Phone and reference above wrist and telemetry. */
-#stage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+#stage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 #cameras, #mats { display: grid; gap: 1rem; }
 .screen { position: relative; aspect-ratio: 4 / 3; background: #0c1411; border-radius: 4px; overflow: hidden; }
 .screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -62,11 +62,10 @@ symbol .ring { fill: none; stroke: var(--level); stroke-width: 3; }
 .frozen img { filter: grayscale(1) brightness(0.6); }
 figcaption { color: var(--muted); margin-top: 0.35rem; overflow-wrap: anywhere; }
 
-.mat { border-radius: 4px; overflow: hidden; background: var(--mat); }
-.mat svg { display: block; width: 100%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.mat { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.mat svg { background: var(--mat); border-radius: 4px; display: block; width: 100%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .mat text { fill: #fff; font-size: 36px; }
 .grid { stroke: #fff; stroke-opacity: 0.14; stroke-width: 2; }
-.fold { stroke: var(--bench); stroke-width: 12; }
 .table { stroke: #fff; stroke-opacity: 0.75; stroke-width: 4; }
 .arm { stroke: var(--filament); stroke-width: 28; }
 .pivots { stroke: var(--mat); stroke-width: 12; }
@@ -161,7 +160,8 @@ figcaption { justify-content: space-between; flex-wrap: wrap; }
 #orbit { flex: 1; min-width: 0; accent-color: var(--good); }
 .feed-status { font-size: .9rem; color: var(--good); }
 .frozen .feed-status { color: var(--muted); }
-#mats { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 19rem)); }
+#mats { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 32rem) { .mat { grid-template-columns: 1fr; } }
 [data-tab="commands"] #stage { display: grid; grid-template-columns: minmax(0, 1fr); }
 [data-tab="commands"] #cameras { grid-row: 2; }
 
@@ -171,3 +171,23 @@ figcaption { justify-content: space-between; flex-wrap: wrap; }
 #fusion { margin-top: .5rem; font-size: .9rem; color: var(--muted); }
 #fusion[data-paired="true"] { color: var(--good); font-weight: 600; }
 #fusion[data-paired="true"]::before { content: "◎ Both cameras · "; }
+
+.robot-summary { display: grid; grid-template-columns: 1fr minmax(16rem, 34%); gap: 1rem; align-items: center; margin: 1rem 0 1.5rem; }
+.robot-summary #arms-status { margin: 0; min-width: 0; }
+#operators { padding: .25rem 0 .25rem 1.25rem; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
+#operators p { color: var(--muted); font-size: .875rem; }
+#operators strong { display: block; font-size: 1.2rem; margin: .12rem 0; }
+@media (max-width: 42rem) {
+  .robot-summary { grid-template-columns: 1fr; }
+  #operators { padding-left: .8rem; }
+}
+
+#arm-scene { display: block; width: 100%; height: auto; }
+#arm-position { font-variant-numeric: tabular-nums; font-weight: 600; margin-top: .45rem; }
+.arm-reference { font-size: .85rem; color: var(--muted); }
+@media (min-width: 46.01rem) {
+  [data-tab="commands"] #layout { grid-template-columns: minmax(0, 1fr); }
+  [data-tab="commands"] #stage { order: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  [data-tab="commands"] #cameras { grid-row: auto; }
+  #mats { grid-column: 2 / -1; }
+}
