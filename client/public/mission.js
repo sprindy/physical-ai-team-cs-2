@@ -132,7 +132,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     el(
       "p",
       { class: "hint" },
-      "Once per table. Put one box under the open jaws, so that they would close on it. The arm works out the rest in about a minute. It grips 2 cm above the table, for boxes of 4 × 4 × 7 cm.",
+      "Once per table, and the first mission does it by itself. Put one box under the open jaws, so that they would close on it. The arm works out the rest in about a minute. It grips 3 cm above the table, half the height of a 6 cm box.",
     ),
   );
   const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, learn, power, keyForm);
@@ -389,8 +389,9 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     // Learning needs everything a mission needs, except what it is about to learn.
     const learned = listed.find(({ id }) => id === "setup");
     learn.hidden = !canSend() || !learned;
-    setText(learnButton, learned?.ok ? "Learn again" : "Learn from a box");
-    learnButton.classList.toggle("quiet", Boolean(learned?.ok));
+    const known = Boolean(learned?.ok) && !/^Not learned/.test(learned.detail);
+    setText(learnButton, known ? "Learn again" : "Learn from a box");
+    learnButton.classList.toggle("quiet", known);
     learnButton.disabled = sending || blocking.some(({ id }) => id !== "setup");
     const motors = control?.power?.state;
     power.hidden = !canSend() || !control?.power?.can || !Object.hasOwn(POWER_NOTES, motors ?? "");

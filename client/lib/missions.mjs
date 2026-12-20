@@ -47,9 +47,10 @@ export const MISSIONS = [
   },
 ];
 
-// The cartons on this table: 4 x 4 x 7 cm, lying on a long side with the stripe
-// up. Their height gives the height to grip at, so nobody has to show it.
-const BOX_MM = { length: 70, width: 40, height: 40 };
+// The cartons on this table, as they lie with the stripe up: 7 cm long, 4 cm
+// wide and 6 cm tall. Their height gives the height to grip at, so nobody has
+// to show it.
+export const BOX_MM = { length: 70, width: 40, height: 60 };
 const RISE_MM = 100; // How far above the grip the arm looks from, as in ../../tasks/teach.js.
 
 // Not a box command: the arm learns what the tasks need to know about this
@@ -164,6 +165,7 @@ export function createMissions({
   robot = null,
   listCameras = () => [],
   tableMm = () => null,
+  boxMm = BOX_MM,
   controllerUrl = "http://127.0.0.1:8796",
   controllerKey = "",
   operatorKey = "",
@@ -322,12 +324,14 @@ export function createMissions({
       add("setup", "Grip and view", true, `Learned, with ${setup.look.length} places to look from.`);
     } catch (error) {
       setup = null;
+      // Never having learned holds nothing back: the first mission does it.
+      const unlearned = error.code === "setup";
       add(
         "setup",
         "Grip and view",
-        false,
-        error.code === "setup"
-          ? "Not learned yet. The arm has to see one box under its open jaws once, to know where a box sits when it can grip it and where to look from. Use Learn from a box below."
+        unlearned,
+        unlearned
+          ? "Not learned yet. The first mission does that first, from one box under the open claw."
           : error.message,
       );
     }
@@ -508,6 +512,12 @@ export function createMissions({
         if (view.park) await park(current);
         return finish(current, "done", { result: learned, stage: null });
       }
+      if (live && !context.setup) {
+        note(current, "First mission on this table. The arm learns from a box under its claw first.");
+        await learn(kit, current, context);
+        context.setup = await kit.readSetup(setupFile);
+        change(current, { stage: null });
+      }
       const result = await kit.commands[view.name]({
         ...context,
         signal: abort.signal,
@@ -634,7 +644,7 @@ export function createMissions({
       throw failure("declined", "Not started. The arm stays where it is.");
     change(current, { stage: "grip" });
     const table = tableMm();
-    const gripMm = (table ?? 0) + BOX_MM.height / 2;
+    const gripMm = (table ?? 0) + boxMm.height / 2;
     say(
       `Gripping ${gripMm} mm up, half a box above the table${table === null ? ", taken to be at 0 mm as RUA gives no height" : ""}.`,
     );

@@ -49,9 +49,10 @@ npm --prefix tasks ci && npm --prefix controller ci    # once, from the reposito
 cd client && npm start
 ```
 
-Open the Control link. Before the first mission on a table, the arm has to
-learn two things, and **Learn from a box** on the tab does both in about a
-minute. It replaces the lessons typed in a terminal.
+Open the Control link. On a table it hasn't worked on, the arm first has to
+learn two things, which takes about a minute. The first mission does that by
+itself before it starts, and **Learn from a box** on the tab does it again.
+It replaces the lessons typed in a terminal.
 
 1. Put one box on the table beside the arena, under the open jaws so that
    they would close on it, with the claw pointing straight down. The claw can
@@ -59,9 +60,9 @@ minute. It replaces the lessons typed in a terminal.
 2. Press **Learn from a box**. The arm moves to 12 cm above the table,
    measures the box in its camera's picture, then turns its shoulder each way
    to choose where to look from. The height to grip at is not measured. It is
-   2 cm above the table, half the height of the 4 × 4 × 7 cm boxes, plus the
+   3 cm above the table, half the height of the 6 cm tall boxes, plus the
    arena's thickness for a box on the arena. `BOX_MM` in `lib/missions.mjs`
-   holds that size. That turn has to pass over both the arena and clear table, so widen
+   holds the boxes' size. That turn has to pass over both the arena and clear table, so widen
    **Look** if it doesn't. The result is saved as `tasks/setup.json`.
 
 Every mission then runs the same way, so there is nothing to check before it:

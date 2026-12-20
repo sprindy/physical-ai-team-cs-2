@@ -258,7 +258,8 @@ test("a live mission lists what it still needs and moves nothing without it", as
   const failing = Object.fromEntries(live.checks.filter(({ ok }) => !ok).map(({ id, detail }) => [id, detail]));
   assert.match(failing.controller, /npm run live/);
   assert.match(failing.key, /CONTROLLER_KEY/);
-  assert.match(failing.setup, /Learn from a box/);
+  const unlearned = live.checks.find(({ id }) => id === "setup");
+  assert.deepEqual([unlearned.ok, /The first mission does that first/.test(unlearned.detail)], [true, true]);
   assert.match(failing.wrist, /cameras/);
 
   const { until } = follow(missions);
@@ -486,14 +487,15 @@ test("the arm learns its grip and where to look from one box, then moves it from
   const missions = liveMissions(world, controller, {
     operatorKey: controller.operatorKey,
     setupFile,
+    boxMm: { height: 40 }, // The simulated cartons are 4 cm tall.
     toolkit: async () => ({
       ...(await loadToolkit()),
       openCameras: async () => ({ names: { wrist: "wrist", overhead: "overhead" }, ...world.cameras }),
     }),
   });
   const setupCheck = async () => (await missions.list()).live.checks.find(({ id }) => id === "setup");
-  assert.equal((await setupCheck()).ok, false);
-  assert.equal((await missions.list()).live.ok, false);
+  assert.match((await setupCheck()).detail, /Not learned yet/);
+  assert.equal((await missions.list()).live.ok, true, "not having learned holds nothing back");
   for (const wrong of [{ mode: "simulation" }, { pad: 99 }, { sweep: 5 }])
     assert.throws(() => missions.start({ mission: "learn", mode: "live", ...wrong }), { status: 400 });
 
@@ -526,6 +528,53 @@ test("the arm learns its grip and where to look from one box, then moves it from
   const moved = await until((state) => state.name === "box-in" && over(state));
   assert.equal(moved.state, "done", moved.error?.message);
   assert.ok(onPad(world.boxes[0]));
+});
+
+test("the first mission on a table learns from the box under the claw, then moves it", async () => {
+  const at = (reach) => ({ x: reach * Math.cos((80 * Math.PI) / 180), y: reach * Math.sin((80 * Math.PI) / 180) });
+  const world = createWorld({ boxes: [{ ...at(260), angle: 80 }], phone: true, start: { joints: { shoulder_pan: 80 }, z: 47 } });
+  const setupFile = join(tmpdir(), `first-${process.pid}-${Date.now()}.json`);
+  closing.push(() => rm(setupFile, { force: true }));
+  const controller = await startController(world);
+  controller.state = "off";
+  const missions = liveMissions(world, controller, {
+    operatorKey: controller.operatorKey,
+    setupFile,
+    boxMm: { height: 40 },
+    toolkit: async () => ({
+      ...(await loadToolkit()),
+      openCameras: async () => ({ names: { wrist: "wrist", overhead: "overhead" }, ...world.cameras }),
+    }),
+  });
+  const { until } = follow(missions);
+  missions.start({ mission: "box-in", mode: "live", askDrop: false, sweep: 90 });
+  const kinds = [];
+  for (const kind of ["learn", "start"]) {
+    const asked = await until(({ prompt }) => prompt?.kind === kind);
+    kinds.push(asked.prompt.kind);
+    missions.answer({ prompt: asked.prompt.id, yes: true });
+  }
+  const done = await until(over);
+  assert.equal(done.state, "done", done.error?.message);
+  assert.ok(onPad(world.boxes[0]));
+  assert.equal(JSON.parse(await readFile(setupFile, "utf8")).grasp.gripMm, 20);
+  assert.ok(done.log.some(({ text }) => /First mission on this table/.test(text)));
+  assert.equal(controller.state, "off", "parked once, at the end");
+
+  // Without a box under the claw it says so and stops there.
+  await rm(setupFile);
+  world.boxes.length = 0;
+  missions.start({ mission: "box-in", mode: "live", askDrop: false });
+  const asked = await until(({ prompt, id }) => id !== done.id && prompt?.kind === "learn");
+  missions.answer({ prompt: asked.prompt.id, yes: true });
+  const failed = await until((state) => state.id !== done.id && over(state));
+  assert.equal(failed.error.code, "setup");
+  assert.match(failed.error.message, /doesn't see one box under the claw/);
+});
+
+test("the grip height comes from the height of the boxes on this table", async () => {
+  const { BOX_MM } = await import("../lib/missions.mjs");
+  assert.deepEqual(BOX_MM, { length: 70, width: 40, height: 60 });
 });
 
 const controllerSource = new URL("../../controller/", import.meta.url);
