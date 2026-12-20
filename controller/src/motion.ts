@@ -50,6 +50,13 @@ export function speedLimits(speed: number): Limits {
   return { arm: radians(8 * speed), claw: radians(30 * speed) };
 }
 
+export function startupLimits(speed?: string, fast = false): Limits {
+  if (fast && speed !== undefined)
+    throw new Error("Choose either --fast or --speed.");
+  const limits = speedLimits(Number(speed ?? "1"));
+  return fast ? withArmSpeed(limits, 12) : limits;
+}
+
 /** Replaces the arm's speed for one move. The claw keeps its own. */
 export function withArmSpeed(limits: Limits, speed?: number): Limits {
   if (speed === undefined) return limits;

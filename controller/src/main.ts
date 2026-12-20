@@ -4,7 +4,7 @@ import { openLive } from "./cloud.ts";
 import { Controller, help } from "./controller.ts";
 import { messageOf } from "./errors.ts";
 import { createApi, readKeys } from "./http.ts";
-import { degrees, maxArmSpeed, speedLimits } from "./motion.ts";
+import { degrees, maxArmSpeed, startupLimits } from "./motion.ts";
 import { address, listen, removeAbandoned } from "./socket.ts";
 
 function print(result: unknown) {
@@ -20,7 +20,8 @@ async function main() {
       port: { type: "string", default: "8796" },
       robot: { type: "string" },
       arm: { type: "string" },
-      speed: { type: "string", default: "1" },
+      speed: { type: "string" },
+      fast: { type: "boolean" },
       model: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -28,11 +29,12 @@ async function main() {
   });
   if (values.help) {
     console.log(
-      `node src/main.ts [--socket] [--api] [--speed 1] [--model NAME] ["dry-run phrase"]
-node src/main.ts --live [--robot ID_OR_ALIAS] [--arm ROLE] [--socket] [--api] [--speed 1]
+      `node src/main.ts [--socket] [--api] [--speed 1 | --fast] [--model NAME] ["dry-run phrase"]
+node src/main.ts --live [--robot ID_OR_ALIAS] [--arm ROLE] [--socket] [--api] [--speed 1 | --fast]
 --robot defaults to the only robot assigned to you.
 --socket accepts local commands from node src/send.ts in the same mode.
 --api serves HTTP on 127.0.0.1, port 8796 or --port.
+--fast sets the arm to 12°/s and keeps the claw at 30°/s. Use without --speed.
 --speed scales the joint and claw caps by 0.25–1.5. Default is 1.
 ` + help,
     );
@@ -40,7 +42,7 @@ node src/main.ts --live [--robot ID_OR_ALIAS] [--arm ROLE] [--socket] [--api] [-
   }
   if (values.live && (!process.stdin.isTTY || positionals.length))
     throw new Error("Live mode needs an interactive operator terminal. No startup motions.");
-  const limits = speedLimits(Number(values.speed));
+  const limits = startupLimits(values.speed, values.fast);
   if (positionals.length) {
     print(await new Controller(limits).command(positionals.join(" ")));
     return;
