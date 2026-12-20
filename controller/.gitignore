@@ -1,0 +1,5 @@
+node_modules/
+*.sock
+.env
+.env.*
+*.tsbuildinfo
