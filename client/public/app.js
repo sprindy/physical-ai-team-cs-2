@@ -1,11 +1,13 @@
 import { setupFusion, frameTimes } from "/camera-fusion/dashboard.js";
 import { createCommandPanel } from "./commands.js";
-import { api, controlKey, createList, el, setText } from "./dom.js";
+import { api, createList, el, setText } from "./dom.js";
+import { createMissionPanel } from "./mission.js";
 import {
   cameraViews,
   drawArmTracker,
   sessionDisplay,
   describeArm,
+  describeNoArm,
   describeJob,
   describeLink,
   drawOnMat,
@@ -46,20 +48,22 @@ function createVerdict() {
   };
 }
 
-function createCamera({ name, available }) {
-  const label = name === "overhead" ? "iPhone · Overhead" :
-    /(^|_)wrist$/.test(name) ? "Wrist" : humanize(name);
+// A simulated camera is drawn by the mission runner and read like a real one.
+function createCamera({ name, available, simulated = false }) {
+  const role = name === "overhead" ? "Overhead" : /(^|_)wrist$/.test(name) ? "Wrist" : humanize(name);
+  const label = simulated ? `Simulated · ${role}` : role === "Overhead" ? "iPhone · Overhead" : role;
   const caption = el("strong", {}, label);
   const badge = el("span", { class: "feed-status" }, "Connecting");
-  const image = el("img", { alt: `Live view from ${humanize(name)}` });
+  const image = el("img", { alt: `${simulated ? "Simulated" : "Live"} view from ${humanize(name)}` });
   const notice = el("p", { class: "notice" }, "Waiting for the first picture");
   const node = el(
     "figure",
-    { class: "frozen" },
+    { class: simulated ? "frozen simulated" : "frozen" },
     el("div", { class: "screen" }, image, notice),
     el("figcaption", {}, caption, badge),
   );
   if (label === "Wrist" && name !== "wrist") caption.append(" · " + humanize(name));
+  const path = `${simulated ? "mission/frames" : "cameras"}/${encodeURIComponent(name)}`;
   if (available === false) {
     setText(badge, "Offline");
     setText(notice, "Waiting for the camera to reconnect.");
@@ -75,7 +79,7 @@ function createCamera({ name, available }) {
     new Promise((resolve) => setTimeout(resolve, milliseconds));
 
   async function showNextFrame() {
-    const response = await fetch(api(`cameras/${encodeURIComponent(name)}`, { after: seen }), {
+    const response = await fetch(api(path, { after: seen }), {
       signal: stopped.signal,
     });
     if (response.status === 204) return;
@@ -88,6 +92,8 @@ function createCamera({ name, available }) {
     image.src = shownUrl;
     await image.decode();
     if (stopped.signal.aborted || document.hidden) return;
+    // A phone held upright gets an upright panel in place of wide black bars.
+    node.classList.toggle("portrait", image.naturalHeight > image.naturalWidth);
     tracking.update(name, image, times);
     shownAt = performance.now();
     problem = "";
@@ -115,7 +121,7 @@ function createCamera({ name, available }) {
     const age = shownAt === null ? Infinity : performance.now() - shownAt;
     const frozen = age > FROZEN_AFTER_MS;
     node.classList.toggle("frozen", frozen);
-    setText(badge, frozen ? (shownAt === null ? "Connecting" : "Stalled") : "Live");
+    setText(badge, frozen ? (shownAt === null ? "Connecting" : "Stalled") : simulated ? "Simulated" : "Live");
     if (!frozen) return;
     tracking.clear(name, image);
     const what =
@@ -349,6 +355,8 @@ const showMats = createList($("mats"), createMat);
 const showJoints = createList($("joints"), createJoints);
 const showFacts = createList($("facts"), createFacts);
 const commandPanel = createCommandPanel($("commands"));
+const missionPanel = createMissionPanel($("mission"), { onChange: () => render() });
+const SIMULATED_VIEWS = ["overhead", "wrist"].map((name) => ({ name, available: true, simulated: true }));
 
 let feedbackAt = -Infinity;
 function renderArm() {
@@ -382,14 +390,22 @@ function render() {
   const waiting = { level: "idle", title: "Connecting", detail: "Reading the robot's state." };
   let verdicts = [link ?? waiting];
   if (!link && telemetry && status)
-    verdicts = arms.map((arm) => ({ ...describeArm(arm, status), arm: several ? arm.id : "" }));
+    verdicts = arms.length
+      ? arms.map((arm) => ({ ...describeArm(arm, status), arm: several ? arm.id : "" }))
+      : [describeNoArm()];
   showVerdicts(verdicts, ({ arm }) => arm ?? "");
   document.body.classList.toggle("offline", link !== null);
-  if (status) {
-    setText($("name"), status.name);
-    const views = cameraViews(status.cameras);
+  if (status) setText($("name"), status.name);
+  // While the Mission tab shows a simulation, its pictures stand in for the
+  // cameras, so the pad map and the boxes drawn on them follow the simulation.
+  const simulated = document.body.dataset.tab === "mission" && missionPanel.isSimulated();
+  document.body.toggleAttribute("data-simulated", simulated);
+  $("tab-mission").dataset.state = missionPanel.state();
+  const views = simulated ? SIMULATED_VIEWS : status && cameraViews(status.cameras);
+  if (views) {
     const phone = views.filter(({ name }) => name === "overhead");
-    const key = ({ name, available }) => JSON.stringify([name, available !== false]);
+    const key = ({ name, available, simulated: drawn }) =>
+      JSON.stringify([name, available !== false, Boolean(drawn)]);
     $("camera-help").hidden = phone.length > 0;
     showPhone(phone, key);
     showCameras(views.filter(({ name }) => name !== "overhead"), key);
@@ -431,6 +447,7 @@ function connect() {
     renderSession();
   };
   on("activity", commandPanel.setActivity);
+  on("mission", missionPanel.setMission);
   on("watching", (count) =>
     setText(
       $("watching"),
@@ -480,17 +497,20 @@ function openTab(chosen) {
   }
   document.body.dataset.tab = chosen.getAttribute("aria-controls");
   commandPanel.setVisible(chosen === $("tab-commands"));
+  missionPanel.setVisible(chosen === $("tab-mission"));
+  render(); // The Mission tab can show the simulation in place of the cameras.
 }
-for (const tab of tabs) {
+for (const [index, tab] of tabs.entries()) {
   tab.addEventListener("click", () => openTab(tab));
   tab.addEventListener("keydown", ({ key }) => {
     if (key !== "ArrowLeft" && key !== "ArrowRight") return;
-    const other = tabs.find((candidate) => candidate !== tab);
+    const step = key === "ArrowLeft" ? -1 : 1;
+    const other = tabs[(index + step + tabs.length) % tabs.length];
     openTab(other);
     other.focus();
   });
 }
-openTab(controlKey ? $("tab-commands") : $("tab-readings"));
+openTab($("tab-mission"));
 addEventListener("hashchange", () => location.reload());
 setInterval(renderSession, 1000);
 setInterval(renderArm, 1000);

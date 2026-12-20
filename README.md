@@ -100,6 +100,32 @@ See [cmds/](cmds/README.md) for commands, tests and the supervised live checklis
 [tasks/](tasks/README.md) provides the underlying search, pickup and placement
 operations. Physical grip and reach with this setup remain TBD.
 
+## Run it all from the dashboard
+
+The [dashboard](client/README.md#run-a-mission) runs the same box commands from
+its Mission tab, with the cameras, the detected arena and boxes, each step and
+the result on one page. It can simulate them or run them on the arm.
+
+```sh
+npm --prefix tasks ci
+npm --prefix controller ci
+export CONTROLLER_KEY="choose-a-long-key"
+cd controller && npm run live        # terminal 1, then type: enable
+cd client && npm start               # terminal 2, same CONTROLLER_KEY
+```
+
+Open the Control link it prints. Try **Simulation** first. For **Real arm**,
+[teach the station](tasks/README.md#teach-the-robot-once) once, keep someone at
+the power cutoff and follow the checklist on the page.
+
+| Part | What it does |
+| --- | --- |
+| [client/](client/README.md) | Dashboard: missions, live views and single commands |
+| [cmds/](cmds/README.md) | The four box commands and how a batch stops |
+| [tasks/](tasks/README.md) | Finding, lining up, picking and placing one box |
+| [object-detection/](object-detection/README.md), [camera-fusion/](camera-fusion/README.md) | Finding the arena and the boxes in camera pictures |
+| [controller/](controller/README.md) | The only part that moves the arm, through RUA |
+
 ## Detect and place a box with RUA Cloud
 
 **Goal** — Codex looks at a camera image, finds a box on **A** or **B**

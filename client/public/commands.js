@@ -1,5 +1,5 @@
 // The Commands tab. Its buttons come from the controller's own command list.
-import { api, controlKey, createList, el, setText } from "./dom.js";
+import { api, controlKey, createId, createList, el, setText } from "./dom.js";
 import { describeControl, humanize, phraseFor } from "./view.js";
 
 const LOOK_EVERY_MS = 3_000;
@@ -7,12 +7,6 @@ const SEND_TIMEOUT_MS = 4_000;
 const STOP_ATTEMPTS = 6;
 const CUTOFF = "Use the power cutoff if the arm is still moving.";
 const STOP_UNCONFIRMED = `Stop sent, not confirmed yet. ${CUTOFF}`;
-
-// crypto.randomUUID isn't available on plain http pages.
-const createId = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
 
 export function createCommandPanel(container) {
   let control = null; // The last answer from GET /api/commands.

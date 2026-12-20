@@ -1,0 +1,347 @@
+// The Mission tab: starts a box command, follows it around the loop and shows
+// how it ended. The mission runs on the dashboard's computer, so it carries on
+// when this page closes and everyone watching sees the same thing.
+import { api, controlKey, createId, createList, el, setText } from "./dom.js";
+import {
+  MISSION_STAGES,
+  describeLaunch,
+  describeMission,
+  describePrompt,
+  formatDuration,
+  missionAdvice,
+  missionProgress,
+} from "./view.js";
+
+const LOOK_EVERY_MS = 3_000;
+const SEND_TIMEOUT_MS = 6_000;
+const STOP_ATTEMPTS = 6;
+const CUTOFF = "Use the power cutoff if the arm is still moving.";
+const MODES = { simulation: "Simulation", live: "Real arm" };
+const ENDINGS = { done: "complete", failed: "ended early", stopped: "stopped" };
+
+export function createMissionPanel(container, { onChange = () => {} } = {}) {
+  let control = null; // The last answer from GET /api/mission.
+  let mission = { state: "idle", history: [] };
+  let heardAt = performance.now(); // When `mission` arrived, to keep its clocks going.
+  let mode = "simulation";
+  const askDrop = { simulation: false, live: true };
+  let sending = false;
+  let timer = null;
+  let ticker = null;
+
+  const icon = el("svg:use", { href: "#idle" });
+  const title = el("strong");
+  const detail = el("p");
+  const badge = el("span", { class: "mode-badge" });
+  const advice = el("p", { class: "advice" });
+  const again = el("button", { type: "button" }, "Run it again");
+  const clear = el("button", { type: "button", class: "quiet" }, "Clear");
+  const ending = el("div", { class: "ending" }, advice, el("div", { class: "row" }, again, clear));
+  const card = el(
+    "div",
+    { class: "mission-card", role: "status" },
+    el("div", { class: "mission-head" }, el("svg:svg", { "aria-hidden": "true" }, icon), el("div", {}, title, detail), badge),
+    ending,
+  );
+
+  const steps = MISSION_STAGES.map(([id, label], index) => ({
+    id,
+    node: el("li", {}, el("i", {}, String(index + 1)), el("span", {}, label)),
+  }));
+  const loop = el("ol", { class: "loop", "aria-label": "Steps for each box" }, ...steps.map(({ node }) => node));
+
+  const meter = el("i");
+  const moved = el("strong");
+  const inside = el("span", { class: "chip in" });
+  const outside = el("span", { class: "chip out" });
+  const clock = el("time");
+  const tally = el(
+    "div",
+    { class: "tally" },
+    el("div", { class: "meter" }, meter),
+    el("div", { class: "row" }, moved, inside, outside, clock),
+  );
+
+  const askTitle = el("strong", { id: "ask-title" });
+  const askText = el("p");
+  const askLeft = el("p", { class: "hint" });
+  const yes = el("button", { type: "button" });
+  const no = el("button", { type: "button", class: "quiet" });
+  const ask = el(
+    "div",
+    { class: "ask", role: "alertdialog", "aria-labelledby": "ask-title" },
+    askTitle,
+    askText,
+    el("div", { class: "row" }, yes, no),
+    askLeft,
+  );
+
+  const stop = el("button", { type: "button", class: "stop" });
+  const stopStatus = el("p", { class: "problem", role: "alert" });
+  const stopBar = el("div", { class: "stop-bar" }, stop, stopStatus);
+
+  const switches = Object.entries(MODES).map(([value, label]) => {
+    const input = el("input", { type: "radio", name: "mission-mode", id: `mode-${value}`, value });
+    input.addEventListener("change", () => {
+      mode = value;
+      render();
+    });
+    return { value, input, node: el("label", { for: `mode-${value}` }, input, label) };
+  });
+  const dropBox = el("input", { type: "checkbox", id: "ask-drop" });
+  const cards = el("div", { class: "missions" });
+  const reason = el("p", { class: "hint", role: "status" });
+  const problem = el("p", { class: "problem", role: "alert" });
+  const checks = el("ul", { class: "checks" });
+  const checklist = el("div", { class: "checklist" }, el("h2", {}, "Before the real arm moves"), checks);
+  const launcher = el(
+    "div",
+    { class: "launcher" },
+    el("h2", {}, "Start a mission"),
+    el("div", { class: "segmented", role: "radiogroup", "aria-label": "Where to run it" }, ...switches.map(({ node }) => node)),
+    cards,
+    el("label", { for: "ask-drop", class: "check" }, dropBox, "Ask me before each box is put down"),
+    reason,
+    checklist,
+  );
+
+  const log = el("ol", { class: "activity mission-log" });
+  const logTitle = el("h2", {}, "Mission log");
+  const earlier = el("ol", { class: "activity" });
+  const earlierTitle = el("h2", {}, "Earlier missions");
+  container.append(card, loop, tally, ask, stopBar, problem, launcher, logTitle, log, earlierTitle, earlier);
+
+  const isActive = () => ["starting", "waiting", "running"].includes(mission.state);
+  const canSend = () => Boolean(control?.canSend);
+
+  /** Returns what went wrong, or an empty string once the dashboard has it. */
+  async function post(body, attempts = 1) {
+    for (let left = attempts; left > 0; left--)
+      try {
+        const response = await fetch(api("mission"), {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-control-key": controlKey },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        });
+        if (!response.ok) return await response.text();
+        setMission(await response.json());
+        return "";
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+    return "No answer from the dashboard. Check the arm before trying again.";
+  }
+
+  async function send(body) {
+    if (sending) return;
+    sending = true;
+    setText(problem, "");
+    render();
+    setText(problem, await post(body));
+    sending = false;
+    render();
+    void look();
+  }
+
+  const start = (name, where = mode, confirmDrops = askDrop[where]) =>
+    send({ action: "start", mission: name, mode: where, askDrop: confirmDrops, id: createId() });
+  const answer = (reply) =>
+    mission.prompt && send({ action: "answer", prompt: mission.prompt.id, yes: reply });
+
+  // Like the Commands tab: a stop is repeated until the dashboard has it.
+  stop.addEventListener("click", async () => {
+    setText(stopStatus, mission.mode === "live" ? `Stop sent, not confirmed yet. ${CUTOFF}` : "");
+    const failed = await post({ action: "stop" }, STOP_ATTEMPTS);
+    if (failed) setText(stopStatus, mission.mode === "live" ? `${failed} ${CUTOFF}` : failed);
+  });
+  yes.addEventListener("click", () => void answer(true));
+  no.addEventListener("click", () => void answer(false));
+  again.addEventListener("click", () => void start(mission.name, mission.mode, mission.askDrop));
+  clear.addEventListener("click", () => void send({ action: "dismiss" }));
+  dropBox.addEventListener("change", () => {
+    askDrop[mode] = dropBox.checked;
+  });
+
+  const showCards = createList(cards, (offered) => {
+    const button = el(
+      "button",
+      { type: "button", class: "mission", "data-to": offered.to },
+      el("strong", {}, offered.title),
+      el("span", {}, offered.detail),
+    );
+    button.addEventListener("click", () => void start(offered.name));
+    return {
+      node: button,
+      update: (current) => (button.disabled = sending || Boolean(describeLaunch(control, current, mode))),
+    };
+  });
+
+  const showChecks = createList(checks, ({ label }) => {
+    const text = el("span");
+    const node = el("li", {}, el("strong", {}, label), text);
+    return {
+      node,
+      update({ ok, detail: words }) {
+        node.dataset.ok = ok;
+        setText(text, words);
+      },
+    };
+  });
+
+  const clockTime = (time) =>
+    new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const showLog = createList(log, ({ at, text }) => ({
+    node: el("li", {}, el("div", {}, el("span", {}, text), el("time", {}, clockTime(at)))),
+  }));
+  const showEarlier = createList(earlier, (entry) => {
+    const outcome = `${MODES[entry.mode]}, ${ENDINGS[entry.state]}, ${entry.moved} moved`;
+    const node = el(
+      "li",
+      { "data-state": entry.state === "done" ? "done" : "failed" },
+      el("div", {}, el("strong", {}, entry.title), el("time", {}, clockTime(entry.at))),
+      el("p", {}, entry.state === "done" ? outcome : `${outcome}. ${entry.text}`),
+    );
+    return { node };
+  });
+
+  function renderCard(active, ended) {
+    const { level, title: headline, detail: words } = describeMission(mission);
+    card.dataset.level = level;
+    card.dataset.state = mission.state;
+    icon.setAttribute("href", `#${active && mission.state !== "waiting" ? "busy" : level}`);
+    setText(title, headline);
+    setText(detail, words);
+    badge.hidden = !mission.mode;
+    badge.dataset.mode = mission.mode ?? "";
+    setText(badge, MODES[mission.mode] ?? "");
+    ending.hidden = !ended;
+    setText(advice, missionAdvice(mission));
+    again.hidden = clear.hidden = !canSend();
+    again.disabled = clear.disabled = sending;
+  }
+
+  function renderLoop() {
+    const at = steps.findIndex(({ id }) => id === mission.stage);
+    const halted = ["failed", "stopped"].includes(mission.state);
+    steps.forEach(({ node }, index) => {
+      node.dataset.step =
+        mission.state === "done" || (at >= 0 && index < at)
+          ? "done"
+          : index === at
+            ? halted ? "failed" : "now"
+            : "todo";
+    });
+    const progress = missionProgress(mission);
+    meter.style.width = `${(progress?.share ?? 0) * 100}%`;
+    setText(moved, progress ? `${progress.moved} of ${progress.goal} moved` : "Counting the boxes");
+    const counts = mission.progress?.counts;
+    inside.hidden = outside.hidden = !counts;
+    setText(inside, `On the arena ${counts?.in ?? 0}`);
+    setText(outside, `Outside ${counts?.out ?? 0}`);
+  }
+
+  // Times come from the dashboard's clock, so only the wait since is this page's.
+  function renderClocks() {
+    const since = isActive() ? performance.now() - heardAt : 0;
+    setText(clock, formatDuration((mission.elapsedMs ?? 0) + since));
+    if (mission.prompt)
+      setText(
+        askLeft,
+        canSend()
+          ? `No answer counts as a no in ${formatDuration(mission.prompt.leftMs - since)}.`
+          : "Whoever holds the control link answers this.",
+      );
+  }
+
+  function render() {
+    const active = isActive();
+    const ended = Object.hasOwn(ENDINGS, mission.state);
+    container.dataset.state = mission.state;
+    renderCard(active, ended);
+    loop.hidden = tally.hidden = mission.state === "idle";
+    if (mission.state !== "idle") renderLoop();
+
+    ask.hidden = !mission.prompt;
+    if (mission.prompt) {
+      const words = describePrompt(mission.prompt, mission);
+      setText(askTitle, words.title);
+      setText(askText, words.text);
+      setText(yes, words.yes);
+      setText(no, words.no);
+      yes.disabled = no.disabled = sending || !canSend();
+    }
+    stopBar.hidden = !(active && canSend());
+    setText(stop, mission.mode === "live" ? "Stop the arm" : "Stop the simulation");
+    if (!active) setText(stopStatus, "");
+    if (mission.stop === "unconfirmed") setText(stopStatus, `STOP NOT CONFIRMED. ${CUTOFF}`);
+
+    launcher.hidden = active;
+    for (const { value, input } of switches) {
+      input.checked = value === mode;
+      input.disabled = !canSend();
+    }
+    dropBox.checked = askDrop[mode];
+    dropBox.disabled = !canSend();
+    showCards(control?.missions ?? [], ({ name }) => name);
+    const single = describeLaunch(control, { batch: false }, mode);
+    const batch = describeLaunch(control, { batch: true }, mode);
+    checklist.hidden = mode !== "live" || !control?.simulation;
+    // The list under it already says what is missing, so this only points there.
+    const listed = !checklist.hidden && canSend();
+    setText(
+      reason,
+      listed
+        ? single
+          ? "The real arm isn't ready for a mission yet. The list below says what is missing."
+          : batch && "The all-box missions aren't ready yet. The list below says what is missing."
+        : single || (batch && `The all-box missions wait for this. ${batch}`) || "",
+    );
+    showChecks(control?.live.checks ?? [], ({ id }) => id);
+
+    const lines = [...(mission.log ?? [])].reverse();
+    logTitle.hidden = lines.length === 0;
+    showLog(lines, ({ at, text }) => `${at} ${text}`);
+    const history = active ? [] : (mission.history ?? []);
+    earlierTitle.hidden = history.length === 0;
+    showEarlier(history, ({ id }) => id);
+    renderClocks();
+  }
+
+  async function look() {
+    if (document.hidden) return;
+    const answer = await fetch(api("mission"), {
+      headers: controlKey ? { "x-control-key": controlKey } : {},
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null);
+    control = answer;
+    // The event stream is the usual source. This covers one it has dropped.
+    if (answer && answer.state.state !== mission.state) setMission(answer.state);
+    else render();
+  }
+
+  function setMission(next) {
+    const changed = next.state !== mission.state || next.simulated !== mission.simulated;
+    mission = next;
+    heardAt = performance.now();
+    clearInterval(ticker);
+    ticker = isActive() ? setInterval(renderClocks, 500) : null;
+    render();
+    if (changed) onChange();
+  }
+
+  render();
+  return {
+    setMission,
+    setVisible(visible) {
+      clearInterval(timer);
+      timer = visible ? setInterval(look, LOOK_EVERY_MS) : null;
+      if (visible) void look();
+    },
+    /** Whether the simulation has pictures to show in place of the cameras. */
+    isSimulated: () => mission.mode === "simulation" && Boolean(mission.simulated),
+    state: () => mission.state,
+  };
+}

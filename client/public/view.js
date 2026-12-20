@@ -122,6 +122,13 @@ export function describeArm(arm, status) {
   }
 }
 
+/** The headline for a robot that lists no arm, so the page still has one. */
+export const describeNoArm = () => ({
+  level: "idle",
+  title: "No arm reported",
+  detail: "RUA lists no arm for this robot.",
+});
+
 /** Where an angle sits in its range, from 0 to 1, and whether it's outside. */
 export function placeInRange(angle, range) {
   if (angle === null || !range) return null;
@@ -302,4 +309,174 @@ export function drawArmTracker(canvas, arm, elapsed) {
   dot(position, 23, "#79f3cc");
   dot(position, 10, "#103328");
   return position.map((v,i) => "XYZ"[i] + " " + Math.round(v)).join("  ·  ");
+}
+
+// The steps of moving one box, in the order ../../tasks reports them. The Mission
+// tab goes around them once per box.
+export const MISSION_STAGES = [
+  ["observe", "Look", "Looking for"],
+  ["align", "Line up", "Lining up with"],
+  ["pick", "Pick", "Picking up"],
+  ["carry", "Carry", "Carrying"],
+  ["place", "Place", "Putting down"],
+  ["verify", "Verify", "Checking"],
+];
+
+const SIDE = { in: "on the arena", out: "off the arena" };
+const boxes = (count) => (count === 1 ? "1 box" : `${count} boxes`);
+
+/** Minutes and seconds, as on a stopwatch. */
+export function formatDuration(milliseconds) {
+  const seconds = Math.max(0, Math.round(milliseconds / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** Boxes moved so far and how many the mission set out to move, or null if unknown. */
+export function missionProgress({ progress }) {
+  if (!progress) return null;
+  const goal = progress.moved + progress.left;
+  return { moved: progress.moved, goal, share: goal ? progress.moved / goal : 1 };
+}
+
+/** The Mission tab's headline, whatever the mission is doing. */
+export function describeMission(mission) {
+  const simulated = mission.mode === "simulation";
+  const tally = missionProgress(mission);
+  switch (mission.state) {
+    case "starting":
+      return {
+        level: "idle",
+        title: "Getting ready",
+        detail: simulated
+          ? "Laying out the simulated table."
+          : "Checking the arm, the cameras and the taught poses.",
+      };
+    case "waiting":
+      return {
+        level: "warn",
+        title: "Waiting for your go",
+        detail:
+          mission.prompt?.kind === "drop"
+            ? "The arm is holding a box above its spot."
+            : "Nothing has moved yet.",
+      };
+    case "running": {
+      const doing = MISSION_STAGES.find(([id]) => id === mission.stage)?.[2];
+      const which = !tally
+        ? "the boxes"
+        : tally.goal > 1
+          ? `box ${Math.min(tally.moved + 1, tally.goal)} of ${tally.goal}`
+          : "the box";
+      return {
+        level: "good",
+        title: !doing ? "Starting" : !tally ? "Counting the boxes" : `${doing} ${which}`,
+        detail: simulated
+          ? "Simulation. Nothing is moving on the real arm."
+          : "The real arm is moving. Keep clear of it.",
+      };
+    }
+    case "done": {
+      const { moved, total, to } = mission.result;
+      const where = SIDE[to];
+      const detail = !mission.batch
+        ? `Moved one box ${to === "in" ? "onto" : "off"} the arena and checked where it landed.`
+        : moved === 0
+          ? `Nothing to move. All ${boxes(total)} were already ${where}.`
+          : `Moved ${boxes(moved)}, checking the count after each. All ${total} are ${where}.`;
+      return { level: "good", title: "Mission complete", detail };
+    }
+    case "stopped":
+      return { level: "warn", title: "Stopped", detail: mission.error.message };
+    case "failed":
+      return { level: "bad", title: "Ended early", detail: mission.error.message };
+    default:
+      return {
+        level: "idle",
+        title: "Ready for a mission",
+        detail: "Choose what the arm should do with the boxes.",
+      };
+  }
+}
+
+const NEXT = {
+  stopped: "The arm is paused where it stopped. Check it, then type resume in the controller's terminal.",
+  declined: "Start again once the table is ready.",
+  preflight: "Nothing moved. Fix it, then start again.",
+  toolkit: "Nothing moved.",
+  missed: "Check the box and the table, then open the claw from the Commands tab.",
+  slipped: "Support the box, open the claw from the Commands tab and put the box back by hand.",
+  misplaced: "Set the box fully on its side of the border by hand, then start again.",
+  lost: "Keep the boxes still while the arm lines up, then start again.",
+  align: "Check the arm camera's view and the light on the box, then start again.",
+  crowded: "Move the boxes a jaw's width apart, then start again.",
+  not_found: "Check that every box shows its red stripe, white panel and blue end, within the arm's sweep.",
+  no_spot: "Clear some room on that side, then start again.",
+  camera: "Check that the cameras are live, with the whole arena in the overhead view.",
+  unclear: "Keep all four corners of the arena and every box in the overhead view, apart from each other and off the border.",
+  changed: "Leave the table alone between the count and the start, then start again.",
+  progress: "Compare the table with the overhead view before starting again.",
+  timeout: "Start again to move the boxes that are left.",
+  height: "Check the arm's reach and the taught heights before starting again.",
+  limited: "RUA cut a move short. Check the arm's reach and the taught poses before starting again.",
+  refused: "RUA refused a move. Check the arm's reach and the taught poses before starting again.",
+  setup: "Teach the station first, as described in tasks/README.md.",
+  forbidden: "Nothing moved. Restart the dashboard with CONTROLLER_KEY set to the controller's control key.",
+  wrong_mode: "Restart the controller with npm run live.",
+};
+const LOOK_NOW =
+  "Look at the arm now and use the power cutoff if it is moving. Then check the controller's terminal.";
+const NOT_READY =
+  "Check the controller's terminal. The arm has to be enabled, resumed and idle.";
+for (const code of ["unreachable", "uncertain", "stop_unconfirmed"]) NEXT[code] = LOOK_NOW;
+for (const code of ["not_ready", "off", "paused", "busy"]) NEXT[code] = NOT_READY;
+
+/** What to do once a mission has ended, or an empty string if there is nothing. */
+export function missionAdvice({ state, mode, error, stop }) {
+  if (state === "done")
+    return mode === "live"
+      ? "The motors still hold the arm. When you're finished, type park in the controller's terminal with the jaws empty and the way home clear."
+      : "";
+  if (!error) return "";
+  if (mode === "simulation") return "Simulation only. Nothing happened on the real arm.";
+  const advice = [
+    stop === "unconfirmed" ? LOOK_NOW : (NEXT[error.code] ?? "Check the arm and the table before starting again."),
+  ];
+  if (error.holding && error.code !== "slipped")
+    advice.push("Support the box before opening the claw from the Commands tab.");
+  return advice.join(" ");
+}
+
+/** The question a mission is waiting on, and what each answer does. */
+export function describePrompt({ kind, counts, stops, zone }, { mode }) {
+  if (kind === "drop")
+    return {
+      title: "Lower and release the box?",
+      text: `Check that the whole spot under it is clear and fully ${zone === "in" ? "on the arena" : "outside the arena"}.${
+        mode === "simulation" ? "" : " The carried box hides it from the arm camera."
+      }`,
+      yes: "Release",
+      no: "Keep it closed",
+    };
+  const seen = counts
+    ? `The overhead camera counts ${counts.in} on the arena and ${counts.out} outside, which must be every box on the table.`
+    : "The arm will move one box.";
+  return {
+    title: "Start moving?",
+    text: `${seen} It sweeps up to ${stops} places, so keep its path clear and someone at the power cutoff.`,
+    yes: "Start",
+    no: "Cancel",
+  };
+}
+
+/** Why a mission can't start now, or an empty string if it can. */
+export function describeLaunch(control, mission, mode) {
+  if (!control) return "Looking for the mission runner.";
+  if (!control.canSend)
+    return "You can watch. To run a mission, open the control link printed where the dashboard was started.";
+  const failing = control.live.checks.find(
+    ({ ok, needs }) => !ok && (needs === "all" || (needs === "batch" && mission.batch)),
+  );
+  if (!control.simulation) return failing?.detail ?? "The task code didn't load.";
+  if (mode === "live" && failing) return `${failing.label}: ${failing.detail}`;
+  return "";
 }

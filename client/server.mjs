@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { createApp } from "./lib/app.mjs";
 import { createCommands } from "./lib/commands.mjs";
 import { createCameraHub, createRobotFeed } from "./lib/feeds.mjs";
+import { createMissions } from "./lib/missions.mjs";
 import { createApi, createCredentials, isLoopback, waitForRobot } from "./lib/upstream.mjs";
 
 const HELP = `Web dashboard for a RUA robot. Anyone with the link can watch.
@@ -21,9 +22,13 @@ Usage: node server.mjs [options]
   --key <text>           Only let in people whose link has this key (VIEW_KEY)
   --control-key <text>   Key for the control link (CONTROL_KEY). Default: a new one each start
   --controller <folder>  Arm controller to send commands to. Default: ../controller
+  --controller-api <url> The controller's HTTP API, which missions move the arm
+                         through (CONTROLLER_API). Default: http://127.0.0.1:8796
+  --setup <file>         What the arm was taught. Default: ../tasks/setup.json
   --help                 Show this help
 
-Signs in with RUA_API_TOKEN if set, otherwise with your saved rua CLI login.`;
+Signs in with RUA_API_TOKEN if set, otherwise with your saved rua CLI login.
+Missions on the real arm also need CONTROLLER_KEY, the controller's control key.`;
 
 async function main() {
   const { values } = parseArgs({
@@ -41,6 +46,11 @@ async function main() {
         type: "string",
         default: fileURLToPath(new URL("../controller", import.meta.url)),
       },
+      "controller-api": {
+        type: "string",
+        default: process.env.CONTROLLER_API || "http://127.0.0.1:8796",
+      },
+      setup: { type: "string" },
       help: { type: "boolean", default: false },
     },
   });
@@ -59,8 +69,17 @@ async function main() {
     values["control-key"] || randomBytes(12).toString("base64url");
   const localOnly = isLoopback(host);
   const commands = createCommands({ directory: values.controller });
+  const controllerKey = process.env.CONTROLLER_KEY?.trim() ?? "";
+  const missions = createMissions({
+    api,
+    robot,
+    controllerUrl: values["controller-api"].replace(/\/+$/, ""),
+    controllerKey,
+    setupFile: values.setup,
+    log: console.log,
+  });
 
-  const app = createApp({ feed, cameras, commands, controlKey, key, localOnly });
+  const app = createApp({ feed, cameras, commands, missions, controlKey, key, localOnly });
   app.on("error", (error) => {
     console.error(
       error.code === "EADDRINUSE"
@@ -91,11 +110,17 @@ async function main() {
       for (const name of hosts)
         console.log(`  Control, other devices: ${link(name, control)}`);
     console.log("Control links can move the arm. Give them only to people you trust.");
+    console.log(
+      controllerKey
+        ? "Missions can run on the real arm once the controller is live and enabled."
+        : "Missions run as a simulation only. For the real arm, set CONTROLLER_KEY to the controller's control key.",
+    );
     if (!key && !localOnly)
       console.log("Anyone on this network can watch, including the camera.");
   });
+  // A mission left running would keep moving the arm with nobody able to follow it.
   for (const signal of ["SIGINT", "SIGTERM"])
-    process.once(signal, () => process.exit(0));
+    process.once(signal, () => void missions.close().finally(() => process.exit(0)));
 }
 
 main().catch((error) => {

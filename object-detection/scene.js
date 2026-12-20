@@ -108,11 +108,11 @@ function drawScene(ctx, frame, degrees) {
   }
   for (const box of ordered) label(ctx, box, project(box, 0.33 * unit), 19);
   ctx.textAlign = "center";
-  ctx.font = "600 24px system-ui";
+  ctx.font = "600 34px system-ui";
   for (const [zone, title, x] of [
-    ["in", "On pad", 200],
+    ["in", "On pad", 170],
     ["edge", "Near edge", 500],
-    ["out", "Outside", 800],
+    ["out", "Outside", 830],
   ]) {
     ctx.fillStyle = palette[zone];
     ctx.fillText(
@@ -136,7 +136,7 @@ export function setupScene(canvas, slider, reset, status) {
     } else {
       ctx.fillStyle = "#e0f4ee";
       ctx.textAlign = "center";
-      ctx.font = "500 32px system-ui";
+      ctx.font = "500 44px system-ui";
       ctx.fillText("Keep the full pad in view", 500, 375);
       status.textContent = "No estimate";
     }
