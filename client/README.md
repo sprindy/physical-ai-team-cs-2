@@ -58,8 +58,13 @@ buttons it holds back:
    is connected, RUA answers `Robot already in use`. Disconnect that one first,
    for example with `rua disconnect`.
 2. The station [taught](../tasks/README.md#teach-the-robot-once), which saves `tasks/setup.json`.
+   Teach with the dashboard running and the motors on. Move the arm with
+   phrases such as `shift z -20` in **Run several in a row** on the Commands
+   tab, where that guide says to type them in the controller. The teach
+   commands in `tasks/` need the control key, which the dashboard prints as it
+   starts, or your own `CONTROLLER_KEY` if you set one for both.
 3. One live arm camera, and for the all-box missions a phone streaming as `overhead`.
-4. An open claw.
+4. An open claw. **Open** is on the Commands tab.
 
 Open the Control link. The mission shows what the overhead camera counted and
 waits for **Start**. Before each box is put down it waits again, because the

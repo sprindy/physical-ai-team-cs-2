@@ -35,8 +35,10 @@ Usage: node server.mjs [options]
 
 Signs in with RUA_API_TOKEN if set, otherwise with your saved rua CLI login.
 The dashboard opens the arm itself with that login, and the Mission tab turns
-the motors on and off. With --controller-api, missions also need that
-controller's control key: set CONTROLLER_KEY to it, or paste it into the tab.`;
+the motors on and off. CONTROLLER_KEY, if set, is the control key the task
+terminal uses to teach the arm. Otherwise a new one is printed at each start.
+With --controller-api, missions need that controller's control key instead:
+set CONTROLLER_KEY to it, or paste it into the tab.`;
 
 async function main() {
   const { values } = parseArgs({
@@ -84,8 +86,14 @@ async function main() {
   let arm = null;
   if (!values["controller-api"])
     try {
-      arm = await openArm({ robot: robot.id, arm: values.arm, log: console.log });
+      arm = await openArm({ robot: robot.id, arm: values.arm, controlKey: controllerKey, log: console.log });
       console.log(`Opened the arm: ${arm.name}. Its motors are switched from the Mission tab.`);
+      // The task terminal teaches the arm through the same controller.
+      console.log(
+        `To teach it, in tasks/: ${controllerKey ? "use the same CONTROLLER_KEY" : `export CONTROLLER_KEY=${arm.keys.control}`}${
+          arm.isUsualPort ? "" : `, and add --api ${arm.url}`
+        }`,
+      );
     } catch (error) {
       console.error(`Couldn't open the arm from here. ${error.message}`);
       console.error("Missions will look for a controller started with npm run live instead.");

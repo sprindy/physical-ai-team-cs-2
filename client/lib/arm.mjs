@@ -7,18 +7,28 @@ import { randomBytes } from "node:crypto";
 // The controller is TypeScript, which Node.js 24 runs as it is.
 const source = (name) => import(new URL(`../../controller/src/${name}.ts`, import.meta.url));
 
+const USUAL_PORT = 8796; // Where the task terminal looks for the controller.
+
 /**
- * Connects to `robot` without turning anything on. The returned keys are known
- * to this process only, and the controller's API listens on this computer only.
+ * Connects to `robot` without turning anything on. The controller's API listens
+ * on this computer only. Its control key is `controlKey`, or a new one. The
+ * task terminal needs that key and the port to teach the arm, so both are
+ * returned. The key that switches the motors stays in this process.
  */
-export async function openArm({ robot, arm, log = () => {} }) {
+export async function openArm({ robot, arm, controlKey = "", log = () => {} }) {
   const [{ createApi }, { openLive }, { Controller }, { startupLimits }, socket] =
     await Promise.all(["http", "cloud", "controller", "motion", "socket"].map(source));
+  if (controlKey && controlKey.length < 16)
+    throw new Error("CONTROLLER_KEY needs at least 16 characters.");
   const key = () => randomBytes(18).toString("base64url");
-  const keys = { control: key(), operator: key() };
+  const keys = { control: controlKey || key(), operator: key() };
   const limits = startupLimits();
-  const api = createApi({ mode: "live", keys, log });
-  const port = await api.listen(0);
+  let api = createApi({ mode: "live", keys, log });
+  // Another controller may have the usual port. Any free one will do then.
+  const port = await api.listen(USUAL_PORT).catch(() => {
+    api = createApi({ mode: "live", keys, log });
+    return api.listen(0);
+  });
   try {
     const cloud = await openLive(robot, arm, limits, log);
     const controller = new Controller(limits, cloud.arm);
@@ -37,6 +47,7 @@ export async function openArm({ robot, arm, log = () => {} }) {
     return {
       name: cloud.name,
       url: `http://127.0.0.1:${port}`,
+      isUsualPort: port === USUAL_PORT,
       keys,
       /** Whether the motors may still be on. */
       isPowered: () => cloud.arm.power !== "off",
