@@ -3,6 +3,7 @@ import { createCommandPanel } from "./commands.js";
 import { api, controlKey, createList, el, setText } from "./dom.js";
 import {
   cameraViews,
+  sessionDisplay,
   describeArm,
   describeJob,
   describeLink,
@@ -342,7 +343,16 @@ const showJoints = createList($("joints"), createJoints);
 const showFacts = createList($("facts"), createFacts);
 const commandPanel = createCommandPanel($("commands"));
 
+let sessionAt = -Infinity;
+function renderSession() {
+  const fresh = live.connected && performance.now() - sessionAt < 10000;
+  const { names, note } = sessionDisplay(fresh ? live.status?.session : null);
+  setText($("operator-names"), names);
+  setText($("operator-note"), note);
+}
+
 function render() {
+  renderSession();
   const { telemetry, status } = live;
   const arms = telemetry?.arms ?? [];
   const several = arms.length > 1;
@@ -385,7 +395,14 @@ function connect() {
       render();
     });
   on("telemetry", (data) => (live.telemetry = data));
-  on("status", (data) => (live.status = data));
+  on("status", (data) => {
+    sessionAt = performance.now();
+    live.status = data;
+  });
+  source.onerror = () => {
+    sessionAt = -Infinity;
+    renderSession();
+  };
   on("activity", commandPanel.setActivity);
   on("watching", (count) =>
     setText(
@@ -414,6 +431,7 @@ async function checkConnection() {
 // Hidden tabs stop listening, so a forgotten tab costs the robot nothing.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    sessionAt = -Infinity;
     tracking.clear();
     source?.close();
     source = null;
@@ -446,6 +464,7 @@ for (const tab of tabs) {
 }
 openTab(controlKey ? $("tab-commands") : $("tab-readings"));
 addEventListener("hashchange", () => location.reload());
+setInterval(renderSession, 1000);
 setInterval(checkConnection, 1_000);
 if (!document.hidden) connect();
 render();
