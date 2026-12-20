@@ -362,6 +362,13 @@ export function describeMission(mission) {
             : "Nothing has moved yet.",
       };
     case "running": {
+      const other = { grip: "Learning the grip", look: "Learning where to look", park: "Parking the arm" }[mission.stage];
+      if (other || mission.name === "learn")
+        return {
+          level: "good",
+          title: other ?? "Getting the arm ready",
+          detail: "The real arm is moving. Keep clear of it.",
+        };
       const doing = MISSION_STAGES.find(([id]) => id === mission.stage)?.[2];
       const which = !tally
         ? "the boxes"
@@ -377,6 +384,13 @@ export function describeMission(mission) {
       };
     }
     case "done": {
+      const rest = mission.parked ? " The arm is parked with its motors off." : "";
+      if (mission.name === "learn")
+        return {
+          level: "good",
+          title: "Learned",
+          detail: `The arm knows its grip height and ${mission.result.places} places to look from. Missions can start.${rest}`,
+        };
       const { moved, total, to } = mission.result;
       const where = SIDE[to];
       const detail = !mission.batch
@@ -384,7 +398,7 @@ export function describeMission(mission) {
         : moved === 0
           ? `Nothing to move. All ${boxes(total)} were already ${where}.`
           : `Moved ${boxes(moved)}, checking the count after each. All ${total} are ${where}.`;
-      return { level: "good", title: "Mission complete", detail };
+      return { level: "good", title: "Mission complete", detail: detail + rest };
     }
     case "stopped":
       return { level: "warn", title: "Stopped", detail: mission.error.message };
@@ -423,6 +437,8 @@ const NEXT = {
   setup: "Teach the station first, as described in tasks/README.md.",
   forbidden: "Nothing moved. Restart the dashboard with CONTROLLER_KEY set to the controller's control key.",
   wrong_mode: "Restart the controller with npm run live.",
+  power:
+    "Only one client can hold the robot. Disconnect the RUA viewer or rua connect if one is connected, then start again.",
 };
 const LOOK_NOW =
   "Look at the arm now and use the power cutoff if it is moving. Then check the controller's terminal.";
@@ -432,10 +448,10 @@ for (const code of ["unreachable", "uncertain", "stop_unconfirmed"]) NEXT[code] 
 for (const code of ["not_ready", "off", "paused", "busy"]) NEXT[code] = NOT_READY;
 
 /** What to do once a mission has ended, or an empty string if there is nothing. */
-export function missionAdvice({ state, mode, error, stop }) {
+export function missionAdvice({ state, mode, error, stop, parked }) {
   if (state === "done")
-    return mode === "live"
-      ? "The motors still hold the arm. When you're finished, type park in the controller's terminal with the jaws empty and the way home clear."
+    return mode === "live" && !parked
+      ? "The motors still hold the arm. Park it from this tab when you're finished, with the jaws empty and the way home clear."
       : "";
   if (!error) return "";
   if (mode === "simulation") return "Simulation only. Nothing happened on the real arm.";
@@ -448,7 +464,21 @@ export function missionAdvice({ state, mode, error, stop }) {
 }
 
 /** The question a mission is waiting on, and what each answer does. */
-export function describePrompt({ kind, counts, stops, zone }, { mode }) {
+export function describePrompt({ kind, counts, stops, zone, sweep }, { mode }) {
+  if (kind === "claw")
+    return {
+      title: "Open the claw?",
+      text: "It is closed, and the box goes between open jaws. Opening it drops whatever it holds.",
+      yes: "Open it",
+      no: "Cancel",
+    };
+  if (kind === "learn")
+    return {
+      title: "Is a box between the jaws?",
+      text: `Put one box on the table beside the arena, between the open jaws at the height to grip it, with the claw pointing straight down and no other box near. The arm then rises 100 mm and turns ${sweep}° each way to choose where to look from. That turn has to pass over both the arena and clear table. Keep it clear, with someone at the power cutoff.`,
+      yes: "Learn from it",
+      no: "Cancel",
+    };
   if (kind === "drop")
     return {
       title: "Lower and release the box?",
@@ -463,7 +493,7 @@ export function describePrompt({ kind, counts, stops, zone }, { mode }) {
     : "The arm will move one box.";
   return {
     title: "Start moving?",
-    text: `${seen} It sweeps up to ${stops} places, so keep its path clear and someone at the power cutoff.`,
+    text: `${seen} First the claw opens and the arm goes to its start position. Then it sweeps up to ${stops} places, so keep its path clear and someone at the power cutoff.`,
     yes: "Start",
     no: "Cancel",
   };

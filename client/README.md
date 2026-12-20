@@ -49,32 +49,44 @@ npm --prefix tasks ci && npm --prefix controller ci    # once, from the reposito
 cd client && npm start
 ```
 
-A mission needs all of this. The tab lists whatever is missing, above the
-buttons it holds back:
+Open the Control link. Before the first mission on a table, the arm has to
+learn two things, and **Learn from a box** on the tab does both in about a
+minute. It replaces the lessons typed in a terminal.
 
-1. The motors on. **Turn the motors on** is on the tab. Press it only with the
-   area clear and someone at the power cutoff. The arm then holds where it is.
-   Only one client may hold the robot, so while the RUA viewer or `rua connect`
-   is connected, RUA answers `Robot already in use`. Disconnect that one first,
-   for example with `rua disconnect`.
-2. The station [taught](../tasks/README.md#teach-the-robot-once), which saves `tasks/setup.json`.
-   Teach with the dashboard running and the motors on. Move the arm with
-   phrases such as `shift z -20` in **Run several in a row** on the Commands
-   tab, where that guide says to type them in the controller. The teach
-   commands in `tasks/` need the control key, which the dashboard prints as it
-   starts, or your own `CONTROLLER_KEY` if you set one for both.
-3. One live arm camera, and for the all-box missions a phone streaming as `overhead`.
-4. An open claw. **Open** is on the Commands tab.
+1. Put one box on the table beside the arena, between the open jaws at the
+   height to grip it, with the claw pointing straight down. With the motors
+   off, move the arm by hand. Give the arena's thickness in mm.
+2. Press **Learn from a box**. The arm rises 100 mm, measures the box in its
+   camera's picture, then turns its shoulder each way to choose where to look
+   from. That turn has to pass over both the arena and clear table, so widen
+   **Look** if it doesn't. The result is saved as `tasks/setup.json`.
 
-Open the Control link. The mission shows what the overhead camera counted and
-waits for **Start**. Before each box is put down it waits again, because the
-carried box hides the spot from the arm camera. Untick **Ask me before each
-box is put down** to let it run through. A question nobody answers within two
-minutes counts as a no.
+Every mission then runs the same way, so there is nothing to check before it:
 
-**Park and turn the motors off** opens the claw and returns home first, so use
-it only with empty jaws and a clear way home. Closing the dashboard doesn't
-turn the motors off. It says so if they may still be on.
+1. It turns the motors on, and the arm holds where it is. An arm left with its
+   motors on by an earlier dashboard is taken over. An arm that was stopped
+   stays paused until someone presses **Resume**.
+2. It shows what the overhead camera counted and waits for **Start**. Nothing
+   has moved yet.
+3. It opens the claw and goes to its start position, above where it learned.
+4. It moves the boxes. Before each one is put down it waits again, because the
+   carried box hides the spot from the arm camera. Untick **Ask me before
+   each box is put down** to let it run through. A question nobody answers
+   within two minutes counts as a no.
+5. It parks the arm and turns the motors off. Untick **Park the arm and turn
+   its motors off when it's done** to leave it holding. A mission that ends
+   early leaves the arm where it is, with the motors on.
+
+The tab lists what a mission still needs, above the buttons it holds back: one
+live arm camera, a phone streaming as `overhead` for the all-box missions, and
+the arm free. Only one client may hold the robot, so while the RUA viewer or
+`rua connect` is connected the motors don't come on. Disconnect that one
+first, for example with `rua disconnect`.
+
+**Turn the motors on**, **Resume** and **Park and turn the motors off** are
+also on the tab. Parking opens the claw and returns home first, so use it only
+with empty jaws and a clear way home. Closing the dashboard doesn't turn the
+motors off. It says so if they may still be on.
 
 To use a controller that already runs in its own terminal, start the dashboard
 with `--controller-api http://127.0.0.1:8796`. The motors are then switched in
@@ -185,7 +197,7 @@ the end, its `result` or `error`.
 
 | Action | Fields | Effect |
 | --- | --- | --- |
-| `start` | `mission`, `mode` (`live`, or `simulation` to rehearse), optional `askDrop`, `minutes` and `id` | Starts one. Refused with `409` while another runs |
+| `start` | `mission`, `mode` (`live`, or `simulation` to rehearse), optional `askDrop`, `park`, `minutes` and `id` | Starts one. Refused with `409` while another runs. The mission `learn` takes `pad` in mm and `sweep` in degrees |
 | `key` | `key` | Gives the control key of a controller started separately, checked without moving anything |
 | `enable`, `resume`, `park` | | Switches the motors of an arm the dashboard opened itself |
 | `answer` | `prompt` (its `id`), `yes` | Answers the open question |

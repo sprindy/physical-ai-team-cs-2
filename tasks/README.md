@@ -44,6 +44,10 @@ node run.js find_boxes --setup setup.example.json \
 
 ## Teach the robot once
 
+The dashboard does this from one box with **Learn from a box** on its
+[Mission tab](../client/README.md#run-a-mission). The lessons below are the
+same ones, typed in a terminal.
+
 Start the controller with `npm run live`, follow its safety steps and type `enable`. Move the arm by typing phrases there, such as `shift z -20` or `turn shoulder_pan 5 deg`. Keep the claw pointing straight down. Results go to `setup.json`.
 
 1. **Grip.** Put a box on the table, centered between the open jaws at the height to grip it. Measure the arena's thickness in mm. The arm then goes straight up 100 mm and takes a picture, and you enter the length of the box's red stripe in pixels.

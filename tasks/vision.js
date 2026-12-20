@@ -52,7 +52,7 @@ export const encode = ({ data, width, height }) =>
  */
 export async function freshFrame(
   fetchFrame,
-  { signal, settleMs = 1_000, pollMs = 250, giveUpMs = 8_000 } = {},
+  { signal, settleMs = 1_000, pollMs = 1_000, giveUpMs = 20_000 } = {},
 ) {
   const started = performance.now();
   const first = await fetchFrame();

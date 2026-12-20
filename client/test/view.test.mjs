@@ -159,6 +159,10 @@ test("a mission's headline follows it from the first look to the end", () => {
     [describeMission({ ...mission, state: "failed", error }).level, describeMission({ ...mission, state: "stopped", error }).level],
     ["bad", "warn"],
   );
+  assert.match(done({ moved: 2, total: 2, }).detail + describeMission({ ...mission, state: "done", parked: true, result: { to: "in", moved: 2, total: 2 } }).detail, /parked with its motors off/);
+  assert.equal(describeMission({ ...mission, name: "learn", state: "running", stage: "grip" }).title, "Learning the grip");
+  assert.equal(describeMission({ ...mission, state: "running", stage: "park", progress }).title, "Parking the arm");
+  assert.match(describeMission({ ...mission, name: "learn", state: "done", result: { places: 7 } }).detail, /7 places to look from/);
   assert.deepEqual(missionProgress({ progress }), { moved: 1, goal: 2, share: 0.5 });
   assert.equal(missionProgress({ progress: null }), null);
   assert.deepEqual([formatDuration(0), formatDuration(61_400), formatDuration(-5)], ["0:00", "1:01", "0:00"]);
@@ -176,7 +180,9 @@ test("a mission that ended early says what to do next, and whether a box is held
   assert.match(ended("stopped", { state: "stopped" }), /resume/);
   assert.match(ended("stopped", { state: "stopped", stop: "unconfirmed" }), /power cutoff/);
   assert.match(ended("missed", { mode: "simulation" }), /^Simulation only/);
-  assert.match(missionAdvice({ state: "done", mode: "live", error: null }), /park/);
+  assert.match(missionAdvice({ state: "done", mode: "live", error: null }), /Park it from this tab/);
+  assert.equal(missionAdvice({ state: "done", mode: "live", error: null, parked: true }), "");
+  assert.match(ended("power"), /Only one client can hold the robot/);
   assert.equal(missionAdvice({ state: "done", mode: "simulation", error: null }), "");
 });
 
@@ -185,6 +191,9 @@ test("a question says what is being agreed to", () => {
   assert.match(start.text, /counts 1 on the arena and 2 outside.*up to 9 places.*power cutoff/);
   assert.equal(start.yes, "Start");
   assert.match(describePrompt({ kind: "start", stops: 9, counts: null }, { mode: "live" }).text, /one box/);
+  assert.match(start.text, /First the claw opens and the arm goes to its start position/);
+  assert.equal(describePrompt({ kind: "claw" }, { mode: "live" }).yes, "Open it");
+  assert.match(describePrompt({ kind: "learn", sweep: 45 }, { mode: "live" }).text, /between the open jaws.*turns 45° each way/);
   const drop = describePrompt({ kind: "drop", zone: "out" }, { mode: "live" });
   assert.match(drop.text, /fully outside the arena.*hides it/);
   assert.deepEqual([drop.yes, drop.no], ["Release", "Keep it closed"]);

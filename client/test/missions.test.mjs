@@ -4,9 +4,12 @@ import { afterEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createApp } from "../lib/app.mjs";
 import { existsSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createMissions, loadToolkit } from "../lib/missions.mjs";
 import { batchScene } from "../../cmds/simulation.js";
-import { onPad } from "../../tasks/test/world.js";
+import { createWorld, onPad } from "../../tasks/test/world.js";
 
 const closing = [];
 afterEach(async () => {
@@ -42,7 +45,15 @@ const withWorld = (world) => async () => ({ ...(await loadToolkit()), simulate: 
 
 /** Answers like ../controller's HTTP API, moving a simulated arm. */
 async function startController(world, { key = "the-control-key-0", mode = "live" } = {}) {
-  const controller = { key, operatorKey: "the-operator-key-0", moves: 0, stops: 0, state: "ready", requests: new Map() };
+  const controller = {
+    key,
+    operatorKey: "the-operator-key-0",
+    moves: 0,
+    stops: 0,
+    state: "ready",
+    reason: "Stopped by operator.",
+    requests: new Map(),
+  };
   const server = createServer(async (request, response) => {
     const send = (status, value) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
@@ -54,7 +65,8 @@ async function startController(world, { key = "the-control-key-0", mode = "live"
         robot: "robot-1",
         ...(await world.arm.state()),
         state: controller.state,
-        pause: controller.state === "paused" ? { id: "pause-1", reason: "Stopped by operator." } : null,
+        reason: controller.state === "paused" ? controller.reason : null,
+        pause: controller.state === "paused" ? { id: "pause-1", reason: controller.reason } : null,
       });
     if (pathname === "/v1/stop") {
       controller.stops++;
@@ -246,7 +258,7 @@ test("a live mission lists what it still needs and moves nothing without it", as
   const failing = Object.fromEntries(live.checks.filter(({ ok }) => !ok).map(({ id, detail }) => [id, detail]));
   assert.match(failing.controller, /npm run live/);
   assert.match(failing.key, /CONTROLLER_KEY/);
-  assert.match(failing.setup, /teach grasp/);
+  assert.match(failing.setup, /Learn from a box/);
   assert.match(failing.wrist, /cameras/);
 
   const { until } = follow(missions);
@@ -284,13 +296,14 @@ test("a practice controller, a paused arm or a closed claw holds a live mission 
   assert.match(paused.checks.find(({ id }) => id === "arm").detail, /resume/);
   controller.state = "ready";
   world.drop();
-  assert.match((await missions.list()).live.checks.find(({ id }) => id === "claw").detail, /Not open/);
+  const claw = (await missions.list()).live.checks.find(({ id }) => id === "claw");
+  assert.deepEqual([claw.ok, claw.detail], [true, "Closed. A mission opens it when it starts."]);
 
   // The phone gone, or two arm cameras with nothing to choose between them.
   const camera = (name, available = true) => ({ name, available });
   const blind = liveMissions(world, controller, { listCameras: () => [camera("wrist"), camera("overhead", false)] });
   const { live: single } = await blind.list();
-  assert.deepEqual([single.ok, single.batch], [false, false]);
+  assert.deepEqual([single.ok, single.batch], [true, false], "one box at a time needs no phone");
   assert.equal(single.checks.find(({ id }) => id === "overhead").needs, "batch");
   const twins = liveMissions(world, controller, { listCameras: () => [camera("left_wrist"), camera("right_wrist")] });
   assert.match((await twins.list()).live.checks.find(({ id }) => id === "wrist").detail, /Several arm cameras/);
@@ -372,7 +385,8 @@ test("the page switches the motors only on an arm the dashboard opened itself", 
   assert.equal(controller.state, "off");
 
   const ours = liveMissions(world, controller, { operatorKey: controller.operatorKey });
-  assert.match(await arm(ours), /Turn them on below/);
+  assert.match(await arm(ours), /A mission turns them on when it starts/);
+  assert.equal((await ours.list()).live.ok, true, "motors that are off hold nothing back");
   assert.deepEqual((await ours.list()).power, { can: true, state: "off" });
   assert.deepEqual(await ours.power("enable"), { message: "enable done" });
   assert.equal((await ours.list()).power.state, "ready");
@@ -395,6 +409,121 @@ test("the page switches the motors only on an arm the dashboard opened itself", 
   await assert.rejects(ours.power("park"), { status: 409, message: /Stop the mission/ });
   await ours.stop();
   await until(over);
+});
+
+test("a mission wakes the arm, starts from one place with the claw open and parks when done", async () => {
+  const world = batchScene(false);
+  const start = { shoulder_pan: 5, shoulder_lift: 0, elbow_flex: 0, wrist_flex: 0, wrist_roll: 0 };
+  world.setup.start = { joints: start };
+  world.drop(); // The last mission left the claw closed.
+  const controller = await startController(world);
+  controller.state = "off";
+  const missions = liveMissions(world, controller, { operatorKey: controller.operatorKey });
+  const { states, until } = follow(missions);
+  const begun = missions.start({ mission: "boxes-in", mode: "live", askDrop: false });
+  assert.deepEqual([begun.park, begun.parked], [true, null]);
+
+  const { prompt } = await until(({ prompt }) => prompt);
+  assert.equal(prompt.kind, "start", "one question, and nothing has moved before it");
+  assert.equal(controller.state, "ready", "the motors are on, holding");
+  assert.deepEqual(world.moves, []);
+  missions.answer({ prompt: prompt.id, yes: true });
+  const done = await until(over);
+  assert.equal(done.state, "done", done.error?.message);
+  assert.deepEqual(world.moves.slice(0, 2), [{ gripper: 1 }, { joints: start }]);
+  assert.equal(done.parked, true);
+  assert.equal(controller.state, "off", "and off again until the next one");
+  assert.ok(states.some(({ stage }) => stage === "park"));
+  const said = done.log.map(({ text }) => text);
+  for (const line of ["Turning the motors on. The arm holds where it is.", "Opening the claw.", "Going to the start position.", "Parked. The motors are off."])
+    assert.ok(said.includes(line), line);
+
+  // Asked not to park, it leaves the arm holding. A refused start says why.
+  controller.state = "off";
+  missions.start({ mission: "boxes-in", mode: "live", askDrop: false, park: false });
+  const again = await until(({ prompt, id }) => prompt && id !== done.id);
+  missions.answer({ prompt: again.prompt.id, yes: true });
+  const held = await until((state) => over(state) && state.id !== done.id);
+  assert.deepEqual([held.state, held.parked, controller.state], ["done", null, "ready"]);
+  assert.throws(() => missions.start({ mission: "box-in", mode: "live", park: "yes" }), { status: 400 });
+});
+
+test("an arm left with its motors on is taken over, but one that was stopped waits for a person", async () => {
+  const world = batchScene(false);
+  const controller = await startController(world);
+  const missions = liveMissions(world, controller, { operatorKey: controller.operatorKey });
+  const arm = async () => (await missions.list()).live.checks.find(({ id }) => id === "arm");
+  controller.state = "paused";
+  assert.equal((await arm()).ok, false);
+  assert.match((await arm()).detail, /Stopped by operator\. Check the arm, then resume below/);
+
+  controller.reason = "The motors were already on. Check who is using the arm, then resume to take over or park it.";
+  assert.deepEqual(await arm(), {
+    id: "arm",
+    label: "Arm",
+    ok: true,
+    detail: "Motors left on by an earlier session. A mission takes the arm over when it starts.",
+    needs: "all",
+  });
+  const { until } = follow(missions);
+  missions.start({ mission: "box-in", mode: "live", park: false });
+  await until(({ prompt }) => prompt);
+  assert.equal(controller.state, "ready");
+  await missions.stop();
+  await until(over);
+});
+
+test("the arm learns its grip and where to look from one box, then moves it from there", async () => {
+  // A box between the open jaws at grip height, outside the arena, 80 degrees round.
+  const at = (reach) => ({ x: reach * Math.cos((80 * Math.PI) / 180), y: reach * Math.sin((80 * Math.PI) / 180) });
+  const world = createWorld({ boxes: [{ ...at(260), angle: 80 }], phone: true, start: { joints: { shoulder_pan: 80 }, z: 20 } });
+  world.drop(); // Closed, as an arm at rest often is.
+  const setupFile = join(tmpdir(), `learned-${process.pid}-${Date.now()}.json`);
+  closing.push(() => rm(setupFile, { force: true }));
+  const controller = await startController(world);
+  controller.state = "off";
+  const missions = liveMissions(world, controller, {
+    operatorKey: controller.operatorKey,
+    setupFile,
+    toolkit: async () => ({
+      ...(await loadToolkit()),
+      openCameras: async () => ({ names: { wrist: "wrist", overhead: "overhead" }, ...world.cameras }),
+    }),
+  });
+  const setupCheck = async () => (await missions.list()).live.checks.find(({ id }) => id === "setup");
+  assert.equal((await setupCheck()).ok, false);
+  assert.equal((await missions.list()).live.ok, false);
+  for (const wrong of [{ mode: "simulation" }, { pad: 99 }, { sweep: 5 }])
+    assert.throws(() => missions.start({ mission: "learn", mode: "live", ...wrong }), { status: 400 });
+
+  const { until } = follow(missions);
+  // Wide enough to pass over the arena as well as the table beside it.
+  missions.start({ mission: "learn", mode: "live", sweep: 90 });
+  const opening = await until(({ prompt }) => prompt?.kind === "claw");
+  assert.deepEqual(world.moves, []);
+  missions.answer({ prompt: opening.prompt.id, yes: true });
+  const asked = await until(({ prompt }) => prompt?.kind === "learn");
+  assert.equal(asked.prompt.sweep, 90);
+  assert.deepEqual(world.moves, [{ gripper: 1 }], "only the claw has opened, for the box to go in");
+  missions.answer({ prompt: asked.prompt.id, yes: true });
+  const learned = await until(over);
+  assert.equal(learned.state, "done", learned.error?.message);
+  assert.deepEqual(learned.result, { outcome: "learned", places: 2, gripMm: 20, workMm: 120 });
+  assert.equal(controller.state, "off");
+
+  const saved = JSON.parse(await readFile(setupFile, "utf8"));
+  assert.deepEqual([saved.grasp.gripMm, saved.grasp.workMm, saved.grasp.padMm, saved.grasp.unit], [20, 120, 8, 56]);
+  assert.deepEqual(saved.look.map(({ azimuth }) => azimuth), [170, -10]);
+  assert.equal(saved.start.joints.shoulder_pan, 80);
+  assert.match((await setupCheck()).detail, /Learned, with 2 places/);
+
+  // The same box, moved onto the arena by a mission that starts where the arm learned.
+  missions.start({ mission: "box-in", mode: "live", askDrop: false });
+  const go = await until(({ prompt, name }) => name === "box-in" && prompt);
+  missions.answer({ prompt: go.prompt.id, yes: true });
+  const moved = await until((state) => state.name === "box-in" && over(state));
+  assert.equal(moved.state, "done", moved.error?.message);
+  assert.ok(onPad(world.boxes[0]));
 });
 
 const controllerSource = new URL("../../controller/", import.meta.url);

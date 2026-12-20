@@ -47,6 +47,17 @@ export const MISSIONS = [
   },
 ];
 
+// Not a box command: the arm learns what the tasks need to know about this
+// table, in place of the terminal lessons in ../../tasks/teach.js. It runs like
+// a mission, so it can be followed and stopped like one.
+const LEARN = {
+  name: "learn",
+  title: "Learn the grip",
+  to: null,
+  batch: false,
+  skips: ["setup", "overhead"],
+};
+
 /** A request that can't be carried out as sent, with the HTTP status to answer. */
 export class MissionError extends Error {
   constructor(status, message) {
@@ -58,19 +69,23 @@ export class MissionError extends Error {
 // The task code needs Node.js 24 and `npm --prefix tasks ci`. Loading it only
 // when a mission needs it keeps the rest of the dashboard free of both.
 export async function loadToolkit() {
-  const [cmds, simulation, arm, setup, vision] = await Promise.all([
+  const [cmds, simulation, arm, setup, vision, teach] = await Promise.all([
     import("../../cmds/commands.js"),
     import("../../cmds/simulation.js"),
     import("../../tasks/arm.js"),
     import("../../tasks/setup.js"),
     import("../../tasks/vision.js"),
+    import("../../tasks/teach.js"),
   ]);
   return {
     commands: cmds.commands,
     simulate: simulation.simulate,
     connectArm: arm.connectArm,
     readSetup: setup.readSetup,
+    saveSetup: setup.saveSetup,
     checkSetup: setup.checkSetup,
+    lessons: teach.lessons,
+    locateBoxes: vision.locateBoxes,
     openCameras: vision.openCameras,
     pickCameras: vision.pickCameras,
     encode: vision.encode,
@@ -253,34 +268,30 @@ export function createMissions({
           `The controller drives ${state.robot}, but this dashboard watches ${robot.id}.`,
         );
       const ready = state.state === "ready";
-      // The page has the buttons only for an arm the dashboard opened itself.
-      const [turnOn, carryOn] = operatorKey
-        ? ["Turn them on below, with the area clear and someone at the power cutoff.", "resume below."]
-        : [
-            "Type enable in the controller's terminal while someone supervises the arm.",
-            "type resume in the controller's terminal.",
-          ];
+      // A dashboard that opened the arm itself switches its motors: a mission
+      // turns them on to start, and takes over an arm that an earlier session
+      // left on. A pause after a stop still waits for a person.
+      const start = startWith(state);
       add(
         "arm",
         "Arm",
-        ready,
+        ready || start,
         ready
           ? "Motors on and idle."
-          : state.state === "off"
-            ? `Motors off. ${turnOn}`
-            : state.state === "paused"
-              ? `Paused. ${state.reason ?? ""} Check the arm, then ${carryOn}`.replace(/\s+/g, " ")
-              : "Busy with another move.",
+          : start === "enable"
+            ? "Motors off. A mission turns them on when it starts."
+            : start === "resume"
+              ? "Motors left on by an earlier session. A mission takes the arm over when it starts."
+              : state.state === "off"
+                ? "Motors off. Type enable in the controller's terminal while someone supervises the arm."
+                : state.state === "paused"
+                  ? `Paused. ${state.reason ?? ""} Check the arm, then ${
+                      operatorKey ? "resume below." : "type resume in the controller's terminal."
+                    }`.replace(/\s+/g, " ")
+                  : "Busy with another move.",
       );
-      if (ready) {
-        const open = state.gripper >= 0.8;
-        add(
-          "claw",
-          "Claw",
-          open,
-          open ? "Open." : "Not open. Check that it is empty, then open it from the Commands tab.",
-        );
-      }
+      const open = state.gripper >= 0.8;
+      add("claw", "Claw", true, open ? "Open." : "Closed. A mission opens it when it starts.");
     }
 
     add(
@@ -296,14 +307,16 @@ export function createMissions({
     try {
       setup = await kit.readSetup(setupFile);
       kit.checkSetup(setup);
-      add("setup", "Taught poses", true, `Grip and ${setup.look.length} poses to look from.`);
+      add("setup", "Grip and view", true, `Learned, with ${setup.look.length} places to look from.`);
     } catch (error) {
       setup = null;
       add(
         "setup",
-        "Taught poses",
+        "Grip and view",
         false,
-        `${error.message} (in tasks/). The arm has to be shown its grip and where to look once. See "Teach the robot once" in tasks/README.md.`,
+        error.code === "setup"
+          ? "Not learned yet. The arm has to see one box between its jaws once, to know how high to grip and where to look. Use Learn from a box below."
+          : error.message,
       );
     }
 
@@ -328,18 +341,65 @@ export function createMissions({
       }
 
     const arm = live && key ? kit.connectArm({ url: controllerUrl, key, mode: "live" }) : null;
-    return { checks, arm, setup, robotId, readiness: live ? state.state : null };
+    return {
+      checks,
+      arm,
+      setup,
+      robotId,
+      readiness: live ? state.state : null,
+      start: live ? startWith(state) : null,
+    };
+  }
+
+  /** How a mission gets a resting arm going, or null if it is ready or needs a person. */
+  function startWith(state) {
+    if (!operatorKey) return null;
+    if (state.state === "off") return "enable";
+    // The controller's own words for an arm it found powered when it started.
+    if (state.state === "paused" && /^The motors were already on/.test(state.reason ?? "")) return "resume";
+    return null;
+  }
+
+  /** Asks the controller to switch the motors, and waits for how it went. */
+  async function switchMotors(action) {
+    const ask = (path, options) =>
+      askController(controllerUrl + path, { timeoutMs: 40_000, ...options }).catch(() => {
+        throw new MissionError(502, "The controller didn't answer. Look at the arm before trying again.");
+      });
+    let pause;
+    if (action === "resume") {
+      pause = (await ask("/v1/state")).json?.pause?.id;
+      if (!pause) throw new MissionError(409, "The arm isn't paused.");
+    }
+    const id = randomUUID();
+    let answer = await ask(`/v1/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-operator-key": operatorKey },
+      body: JSON.stringify({ mode: "live", id, expires: Date.now() + 4_000, ...(pause && { pause }) }),
+    });
+    // Parking returns home first, which takes a while.
+    for (let waits = 0; answer.json?.state === "running" && waits < 6; waits++)
+      answer = await ask(`/v1/requests/${id}?wait=20`);
+    inspectedAt = -Infinity;
+    tell(`[power] ${action}: ${answer.json?.error?.message ?? answer.json?.result ?? answer.json?.state}`);
+    if (answer.json?.state === "running")
+      throw new MissionError(504, "Still going after two minutes. Look at the arm.");
+    if (answer.status >= 300 || answer.json?.state !== "done")
+      throw new MissionError(409, answer.json?.error?.message ?? "The controller refused.");
+    return String(answer.json.result ?? "Done.");
   }
 
   const blocks = (check, mission) =>
-    !check.ok && (check.needs === "all" || (check.needs === "batch" && mission.batch));
+    !check.ok &&
+    !mission.skips?.includes(check.id) &&
+    (check.needs === "all" || (check.needs === "batch" && mission.batch));
 
   async function openLive(kit, current) {
-    const { checks, arm, setup, robotId } = await inspect(kit);
+    const { checks, arm, setup, robotId, start } = await inspect(kit);
     const blocker = checks.find((check) => blocks(check, current.mission));
     if (blocker) throw failure("preflight", `${blocker.label}: ${blocker.detail}`);
     const cameras = await kit.openCameras({ robot: robotId, api, timing: CAMERA_TIMING });
-    return { arm, cameras, setup };
+    return { arm, cameras, setup, start };
   }
 
   /** The cmds simulator, slowed down and drawn so that it can be watched. */
@@ -385,7 +445,12 @@ export function createMissions({
       signal.addEventListener("abort", stopped, { once: true });
       current.settle = settle;
       current.promptUntil = performance.now() + promptMs;
-      note(current, prompt.kind === "drop" ? "Waiting for a yes before lowering the box." : "Waiting for a yes before moving.");
+      note(
+        current,
+        { drop: "Waiting for a yes before lowering the box.", claw: "Waiting for a yes before opening the claw." }[
+          prompt.kind
+        ] ?? "Waiting for a yes before moving.",
+      );
       change(current, { state: "waiting", prompt: { id: randomUUID(), ...prompt } });
     });
   }
@@ -395,7 +460,8 @@ export function createMissions({
     current.ended = true;
     const { view, mission } = current;
     Object.assign(view, { state, prompt: null, endedAt: Date.now(), ...fields });
-    const text = view.error?.message ?? `${view.result?.moved ?? 0} moved.`;
+    const text =
+      view.error?.message ?? (mission === LEARN ? "Learned the grip." : `${view.result?.moved ?? 0} moved.`);
     note(current, state === "done" ? "Done." : text);
     history = [
       {
@@ -423,7 +489,13 @@ export function createMissions({
       const context = live ? await openLive(kit, current) : await openSimulation(kit, current);
       abort.signal.throwIfAborted();
       current.stopArm = () => context.arm.stop();
+      if (live) await wake(current, context);
       change(current, { state: "running" });
+      if (mission === LEARN) {
+        const learned = await learn(kit, current, context);
+        if (view.park) await park(current);
+        return finish(current, "done", { result: learned, stage: null });
+      }
       const result = await kit.commands[view.name]({
         ...context,
         signal: abort.signal,
@@ -436,13 +508,18 @@ export function createMissions({
         progress: (progress) => change(current, { progress }),
         // The first move of a real arm always waits for someone who can see it.
         confirm: live
-          ? (stops, counts) => ask(current, { kind: "start", stops, counts: counts ?? null })
+          ? async (stops, counts) => {
+              if (!(await ask(current, { kind: "start", stops, counts: counts ?? null }))) return false;
+              await goToStart(current, context);
+              return true;
+            }
           : undefined,
         confirmDrop: view.askDrop ? (zone) => ask(current, { kind: "drop", zone }) : undefined,
       });
       const summary = summarize(result, mission);
       if (!mission.batch)
         view.progress = { moved: 1, left: 0, total: summary.total, counts: summary.counts };
+      if (live && view.park) await park(current);
       finish(current, "done", { result: summary, stage: null });
     } catch (error) {
       const holding = Boolean(error?.holding);
@@ -462,6 +539,138 @@ export function createMissions({
           holding,
         },
       });
+    }
+  }
+
+  /** Turns on the motors of a resting arm, which then holds where it is. */
+  async function wake(current, { start }) {
+    if (!start) return;
+    note(
+      current,
+      start === "enable"
+        ? "Turning the motors on. The arm holds where it is."
+        : "Taking over the arm, which was left with its motors on.",
+    );
+    publish();
+    await switchMotors(start).catch((error) => {
+      throw failure("power", `The motors didn't come on. ${error.message}`);
+    });
+  }
+
+  /**
+   * Every mission begins the same way, so nobody has to check how the last one
+   * left the arm: the claw open, at the place the arm learned its grip from.
+   * It goes up before it goes sideways, as a low claw would sweep boxes along.
+   */
+  async function goToStart(current, { arm, setup }) {
+    const { signal } = current.abort;
+    const state = await arm.state();
+    if (!(state.gripper >= 0.8)) {
+      note(current, "Opening the claw.");
+      publish();
+      await arm.move([{ gripper: 1 }]);
+    }
+    if (!setup.start) return;
+    note(current, "Going to the start position.");
+    publish();
+    for (let rise = setup.grasp.workMm - state.toolMm[2]; rise > 5; rise -= 100) {
+      signal.throwIfAborted();
+      await arm.move([{ shift: { x: 0, y: 0, z: Math.round(Math.min(100, rise) * 10) / 10 } }]);
+    }
+    signal.throwIfAborted();
+    await arm.move([{ joints: setup.start.joints }]);
+  }
+
+  /**
+   * The length in pixels of the red stripe on the one box in view. The detector
+   * accepts a range of sizes, and the width it measures for the box is the
+   * stripe's length whichever of them it was given.
+   */
+  function stripeIn(kit, image) {
+    const widths = [];
+    for (let stripe = 16; stripe <= 0.6 * Math.min(image.width, image.height); stripe += 2) {
+      const boxes = kit.locateBoxes(image, 0.8 * stripe);
+      if (boxes.length === 1) widths.push(boxes[0].width);
+    }
+    if (!widths.length)
+      throw failure(
+        "setup",
+        "The arm camera doesn't see one box under the claw. Keep other boxes out of its view, with this one's red stripe facing up.",
+      );
+    return Math.round(widths.sort((a, b) => a - b)[Math.floor(widths.length / 2)]);
+  }
+
+  /**
+   * Learns the grip from a box between the open jaws, then where to look from by
+   * turning the shoulder each way. It uses the lessons of ../../tasks/teach.js
+   * and answers their questions itself: the box's size comes from the picture.
+   */
+  async function learn(kit, current, { arm, cameras }) {
+    const { abort, pad, sweep } = current;
+    const say = (text) => {
+      note(current, text);
+      publish();
+    };
+    // The box goes between open jaws. Opening them drops whatever they hold.
+    if (!((await arm.state()).gripper >= 0.8)) {
+      if (!(await ask(current, { kind: "claw" })))
+        throw failure("declined", "The claw stayed closed. Nothing moved.");
+      await arm.move([{ gripper: 1 }]);
+    }
+    if (!(await ask(current, { kind: "learn", sweep })))
+      throw failure("declined", "Not started. The arm stays where it is.");
+    change(current, { stage: "grip" });
+    let picture = null;
+    const before = await kit.readSetup(setupFile).catch(() => ({ look: [] }));
+    let setup = await kit.lessons.grasp({
+      arm,
+      cameras,
+      setup: before,
+      pad: String(pad),
+      say,
+      save: async (image) => {
+        picture = image;
+        return "kept by the dashboard";
+      },
+      ask: async (question) => (/stripe/.test(question) ? String(stripeIn(kit, picture)) : "y"),
+    });
+
+    change(current, { stage: "look" });
+    const { joints } = await arm.state();
+    const pan = joints.find(({ name }) => name === "shoulder_pan");
+    if (!Number.isFinite(pan?.angle)) throw failure("setup", "The arm isn't reporting its shoulder angle.");
+    // Above the box it learned from: where every mission starts.
+    const start = { joints: Object.fromEntries(joints.map(({ name, angle }) => [name, angle])) };
+    const within = (angle) =>
+      Math.round(Math.min((pan.max ?? 180) - 3, Math.max((pan.min ?? -180) + 3, angle)) * 10) / 10;
+    const ends = [within(pan.angle + sweep), within(pan.angle - sweep)];
+    if (Math.abs(ends[0] - ends[1]) < 20)
+      throw failure("setup", "The shoulder can't turn far enough from here to look around.");
+    for (const [index, target] of ends.entries()) {
+      abort.signal.throwIfAborted();
+      say(`Turning to ${index ? "the other" : "one"} end of the sweep.`);
+      await arm.move([{ joints: { shoulder_pan: target } }]);
+      abort.signal.throwIfAborted();
+      setup = await kit.lessons.look({ arm, cameras, setup, say, reset: index === 0 });
+    }
+    setup = { ...setup, start };
+    await kit.saveSetup(setup, setupFile);
+    inspectedAt = -Infinity;
+    say("Learned. Missions can start.");
+    return { outcome: "learned", places: setup.look.length, gripMm: setup.grasp.gripMm, workMm: setup.grasp.workMm };
+  }
+
+  /** After a mission that ended well: home, and the motors off until the next one. */
+  async function park(current) {
+    note(current, "Parking the arm and turning the motors off.");
+    change(current, { stage: "park" });
+    try {
+      await switchMotors("park");
+      current.view.parked = true;
+      note(current, "Parked. The motors are off.");
+    } catch (error) {
+      current.view.parked = false;
+      note(current, `Couldn't park. ${error.message} The motors are still on.`);
     }
   }
 
@@ -507,15 +716,22 @@ export function createMissions({
      * Starts a mission and returns at once. Follow it in the `mission` events.
      * Repeating an `id` returns the mission it started.
      */
-    start({ mission: name, mode, id, askDrop, minutes }) {
-      const mission = MISSIONS.find((known) => known.name === name);
+    start({ mission: name, mode, id, askDrop, park, minutes, pad = 8, sweep = 45 }) {
+      const mission = name === LEARN.name ? LEARN : MISSIONS.find((known) => known.name === name);
       if (!mission) throw new MissionError(400, "No such mission.");
+      if (mission === LEARN) {
+        if (mode !== "live") throw new MissionError(400, "The arm learns on the real table only.");
+        if (!(pad >= 0 && pad <= 40)) throw new MissionError(400, "Give the arena's thickness in mm, up to 40.");
+        if (!(sweep >= 15 && sweep <= 90)) throw new MissionError(400, "Give a sweep of 15 to 90 degrees each way.");
+      }
       if (mode !== "live" && mode !== "simulation")
         throw new MissionError(400, 'Set mode to "live" or "simulation".');
       if (id != null && (typeof id !== "string" || !id || id.length > 64))
         throw new MissionError(400, "The id must be text of up to 64 characters.");
       if (askDrop != null && typeof askDrop !== "boolean")
         throw new MissionError(400, "Set askDrop to true or false.");
+      if (park != null && typeof park !== "boolean")
+        throw new MissionError(400, "Set park to true or false.");
       const length = minutes ?? (mission.batch ? 10 : 5);
       if (!Number.isFinite(length) || length <= 0 || length > 30)
         throw new MissionError(400, "Minutes must be a number up to 30.");
@@ -526,6 +742,8 @@ export function createMissions({
       const live = mode === "live";
       run = {
         mission,
+        pad,
+        sweep,
         minutes: length,
         abort: new AbortController(),
         ended: false,
@@ -542,9 +760,12 @@ export function createMissions({
           // A carried box hides the spot from the arm camera, so a real drop is
           // checked by a person unless whoever starts it says otherwise.
           askDrop: askDrop ?? live,
+          // Motors are off between missions, if this dashboard is the one switching them.
+          park: live && Boolean(operatorKey) && (park ?? true),
+          parked: null,
           state: "starting",
           stage: null,
-          progress: mission.batch ? null : { moved: 0, left: 1, total: null, counts: null },
+          progress: mission.batch || mission === LEARN ? null : { moved: 0, left: 1, total: null, counts: null },
           prompt: null,
           log: [],
           result: null,
@@ -606,31 +827,7 @@ export function createMissions({
       if (!operatorKey)
         throw new MissionError(409, "The motors of this arm are switched from the controller's terminal.");
       if (isActive()) throw new MissionError(409, "Stop the mission first.");
-      const ask = (path, options) =>
-        askController(controllerUrl + path, { timeoutMs: 40_000, ...options }).catch(() => {
-          throw new MissionError(502, "The controller didn't answer. Look at the arm before trying again.");
-        });
-      let pause;
-      if (action === "resume") {
-        pause = (await ask("/v1/state")).json?.pause?.id;
-        if (!pause) throw new MissionError(409, "The arm isn't paused.");
-      }
-      const id = randomUUID();
-      let answer = await ask(`/v1/${action}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-operator-key": operatorKey },
-        body: JSON.stringify({ mode: "live", id, expires: Date.now() + 4_000, ...(pause && { pause }) }),
-      });
-      // Parking returns home first, which takes a while.
-      for (let waits = 0; answer.json?.state === "running" && waits < 6; waits++)
-        answer = await ask(`/v1/requests/${id}?wait=20`);
-      inspectedAt = -Infinity;
-      tell(`[power] ${action}: ${answer.json?.error?.message ?? answer.json?.result ?? answer.json?.state}`);
-      if (answer.json?.state === "running")
-        throw new MissionError(504, "Still going after two minutes. Look at the arm.");
-      if (answer.status >= 300 || answer.json?.state !== "done")
-        throw new MissionError(409, answer.json?.error?.message ?? "The controller refused.");
-      return { message: String(answer.json.result ?? "Done.") };
+      return { message: await switchMotors(action) };
     },
 
     /** Ends the mission and asks the arm to stop. Safe to call at any time. */

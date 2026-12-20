@@ -29,6 +29,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   let mission = { state: "idle", history: [] };
   let heardAt = performance.now(); // When `mission` arrived, to keep its clocks going.
   let askDrop = true;
+  let parkAfter = true;
   let sending = false;
   let powerSaid = ""; // The controller's last answer about the motors.
   let timer = null;
@@ -86,6 +87,13 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   const stopBar = el("div", { class: "stop-bar" }, stop, stopStatus);
 
   const dropBox = el("input", { type: "checkbox", id: "ask-drop" });
+  const parkBox = el("input", { type: "checkbox", id: "park-after" });
+  const parkLabel = el(
+    "label",
+    { for: "park-after", class: "check" },
+    parkBox,
+    "Park the arm and turn its motors off when it's done",
+  );
   const cards = el("div", { class: "missions" });
   const reason = el("p", { class: "hint", role: "status" });
   const problem = el("p", { class: "problem", role: "alert" });
@@ -105,7 +113,29 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   const parkButton = el("button", { type: "button", class: "quiet" }, "Park and turn the motors off");
   const powerNote = el("p", { class: "hint" });
   const power = el("div", { class: "power" }, el("div", { class: "row" }, powerButton, parkButton), powerNote);
-  const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, power, keyForm);
+  // The arm learns its grip and where to look from one box, in place of typing lessons in a terminal.
+  const number = (id, value, min, max, label) =>
+    el("input", { id, type: "number", value, min, max, required: "", "aria-label": label });
+  const padField = number("learn-pad", "8", "0", "40", "Thickness of the arena in mm");
+  const sweepField = number("learn-sweep", "45", "15", "90", "Degrees to turn each way");
+  const learnButton = el("button", { type: "button" });
+  const learn = el(
+    "div",
+    { class: "learn" },
+    el(
+      "div",
+      { class: "row" },
+      learnButton,
+      el("label", { for: "learn-pad" }, "Arena ", padField, " mm thick"),
+      el("label", { for: "learn-sweep" }, "Look ", sweepField, "° each way"),
+    ),
+    el(
+      "p",
+      { class: "hint" },
+      "Once per table. Put one box between the open jaws, at the height to grip it. The arm works out the rest in about a minute.",
+    ),
+  );
+  const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, learn, power, keyForm);
   const launcher = el(
     "div",
     { class: "launcher" },
@@ -113,6 +143,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     checklist,
     cards,
     el("label", { for: "ask-drop", class: "check" }, dropBox, "Ask me before each box is put down"),
+    parkLabel,
     reason,
   );
 
@@ -156,7 +187,16 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   }
 
   const start = (name, confirmDrops = askDrop) =>
-    send({ action: "start", mission: name, mode: "live", askDrop: confirmDrops, id: createId() });
+    send({
+      action: "start",
+      mission: name,
+      mode: "live",
+      askDrop: confirmDrops,
+      park: parkAfter,
+      pad: Number(padField.value),
+      sweep: Number(sweepField.value),
+      id: createId(),
+    });
   const answer = (reply) =>
     mission.prompt && send({ action: "answer", prompt: mission.prompt.id, yes: reply });
 
@@ -173,6 +213,10 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   dropBox.addEventListener("change", () => {
     askDrop = dropBox.checked;
   });
+  parkBox.addEventListener("change", () => {
+    parkAfter = parkBox.checked;
+  });
+  learnButton.addEventListener("click", () => void start("learn"));
   // Turning the motors on or parking can take a minute, so this waits longer.
   async function switchMotors(action) {
     if (sending) return;
@@ -270,7 +314,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     const halted = ["failed", "stopped"].includes(mission.state);
     steps.forEach(({ node }, index) => {
       node.dataset.step =
-        mission.state === "done" || (at >= 0 && index < at)
+        mission.state === "done" || mission.stage === "park" || (at >= 0 && index < at)
           ? "done"
           : index === at
             ? halted ? "failed" : "now"
@@ -303,7 +347,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     const ended = Object.hasOwn(ENDINGS, mission.state);
     container.dataset.state = mission.state;
     renderCard(active, ended);
-    loop.hidden = tally.hidden = mission.state === "idle";
+    loop.hidden = tally.hidden = mission.state === "idle" || mission.name === "learn";
     if (mission.state !== "idle") renderLoop();
 
     ask.hidden = !mission.prompt;
@@ -323,6 +367,9 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     launcher.hidden = active;
     dropBox.checked = askDrop;
     dropBox.disabled = !canSend();
+    parkBox.checked = parkAfter;
+    parkBox.disabled = !canSend();
+    parkLabel.hidden = !control?.power?.can;
     showCards(control?.missions ?? [], ({ name }) => name);
     // What is missing first, so a greyed-out button is never left unexplained.
     const listed = [...(control?.live.checks ?? [])].sort((a, b) => a.ok - b.ok);
@@ -339,6 +386,12 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
           : "The arm is ready",
     );
     showChecks(listed, ({ id }) => id);
+    // Learning needs everything a mission needs, except what it is about to learn.
+    const learned = listed.find(({ id }) => id === "setup");
+    learn.hidden = !canSend() || !learned;
+    setText(learnButton, learned?.ok ? "Learn again" : "Learn from a box");
+    learnButton.classList.toggle("quiet", Boolean(learned?.ok));
+    learnButton.disabled = sending || blocking.some(({ id }) => id !== "setup");
     const motors = control?.power?.state;
     power.hidden = !canSend() || !control?.power?.can || !Object.hasOwn(POWER_NOTES, motors ?? "");
     powerButton.hidden = motors === "ready";
