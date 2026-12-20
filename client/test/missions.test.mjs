@@ -474,9 +474,10 @@ test("an arm left with its motors on is taken over, but one that was stopped wai
 });
 
 test("the arm learns its grip and where to look from one box, then moves it from there", async () => {
-  // A box between the open jaws at grip height, outside the arena, 80 degrees round.
+  // A box under the open jaws, outside the arena, 80 degrees round. The claw rests
+  // at no particular height: the box's size says how high to grip.
   const at = (reach) => ({ x: reach * Math.cos((80 * Math.PI) / 180), y: reach * Math.sin((80 * Math.PI) / 180) });
-  const world = createWorld({ boxes: [{ ...at(260), angle: 80 }], phone: true, start: { joints: { shoulder_pan: 80 }, z: 20 } });
+  const world = createWorld({ boxes: [{ ...at(260), angle: 80 }], phone: true, start: { joints: { shoulder_pan: 80 }, z: 47 } });
   world.drop(); // Closed, as an arm at rest often is.
   const setupFile = join(tmpdir(), `learned-${process.pid}-${Date.now()}.json`);
   closing.push(() => rm(setupFile, { force: true }));
@@ -509,6 +510,7 @@ test("the arm learns its grip and where to look from one box, then moves it from
   const learned = await until(over);
   assert.equal(learned.state, "done", learned.error?.message);
   assert.deepEqual(learned.result, { outcome: "learned", places: 2, gripMm: 20, workMm: 120 });
+  assert.deepEqual(world.moves[1], { shift: { x: 0, y: 0, z: 73 } }, "straight up to where it looks from");
   assert.equal(controller.state, "off");
 
   const saved = JSON.parse(await readFile(setupFile, "utf8"));

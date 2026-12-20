@@ -102,6 +102,7 @@ async function main() {
     api,
     robot,
     listCameras: feed.cameras,
+    tableMm: feed.tableHeight,
     controllerUrl: arm?.url ?? (values["controller-api"] ?? "http://127.0.0.1:8796").replace(/\/+$/, ""),
     controllerKey: arm?.keys.control ?? controllerKey,
     operatorKey: arm?.keys.operator,

@@ -47,6 +47,11 @@ export const MISSIONS = [
   },
 ];
 
+// The cartons on this table: 4 x 4 x 7 cm, lying on a long side with the stripe
+// up. Their height gives the height to grip at, so nobody has to show it.
+const BOX_MM = { length: 70, width: 40, height: 40 };
+const RISE_MM = 100; // How far above the grip the arm looks from, as in ../../tasks/teach.js.
+
 // Not a box command: the arm learns what the tasks need to know about this
 // table, in place of the terminal lessons in ../../tasks/teach.js. It runs like
 // a mission, so it can be followed and stopped like one.
@@ -69,13 +74,15 @@ export class MissionError extends Error {
 // The task code needs Node.js 24 and `npm --prefix tasks ci`. Loading it only
 // when a mission needs it keeps the rest of the dashboard free of both.
 export async function loadToolkit() {
-  const [cmds, simulation, arm, setup, vision, teach] = await Promise.all([
+  const [cmds, simulation, arm, setup, vision, teach, align, tasks] = await Promise.all([
     import("../../cmds/commands.js"),
     import("../../cmds/simulation.js"),
     import("../../tasks/arm.js"),
     import("../../tasks/setup.js"),
     import("../../tasks/vision.js"),
     import("../../tasks/teach.js"),
+    import("../../tasks/align.js"),
+    import("../../tasks/tasks.js"),
   ]);
   return {
     commands: cmds.commands,
@@ -86,6 +93,9 @@ export async function loadToolkit() {
     checkSetup: setup.checkSetup,
     lessons: teach.lessons,
     locateBoxes: vision.locateBoxes,
+    surface: vision.surface,
+    viewOf: align.viewOf,
+    spotOf: tasks.spotOf,
     openCameras: vision.openCameras,
     pickCameras: vision.pickCameras,
     encode: vision.encode,
@@ -146,12 +156,14 @@ function summarize(result, mission) {
  * `listCameras` returns the cameras the dashboard already knows of, so that
  * checking what a mission needs costs RUA nothing. With `operatorKey`, which the
  * dashboard has only for an arm it opened itself, the page can also turn the
- * motors on and park the arm.
+ * motors on and park the arm. `tableMm` returns the table's height as RUA
+ * reports it.
  */
 export function createMissions({
   api = null,
   robot = null,
   listCameras = () => [],
+  tableMm = () => null,
   controllerUrl = "http://127.0.0.1:8796",
   controllerKey = "",
   operatorKey = "",
@@ -315,7 +327,7 @@ export function createMissions({
         "Grip and view",
         false,
         error.code === "setup"
-          ? "Not learned yet. The arm has to see one box between its jaws once, to know how high to grip and where to look. Use Learn from a box below."
+          ? "Not learned yet. The arm has to see one box under its open jaws once, to know where a box sits when it can grip it and where to look from. Use Learn from a box below."
           : error.message,
       );
     }
@@ -601,9 +613,10 @@ export function createMissions({
   }
 
   /**
-   * Learns the grip from a box between the open jaws, then where to look from by
-   * turning the shoulder each way. It uses the lessons of ../../tasks/teach.js
-   * and answers their questions itself: the box's size comes from the picture.
+   * Learns the grip from a box under the open jaws, then where to look from by
+   * turning the shoulder each way. The height to grip at comes from the box's
+   * size and the table's height, and the box's size in the picture is measured
+   * from it. The places to look from are the lesson of ../../tasks/teach.js.
    */
   async function learn(kit, current, { arm, cameras }) {
     const { abort, pad, sweep } = current;
@@ -620,20 +633,33 @@ export function createMissions({
     if (!(await ask(current, { kind: "learn", sweep })))
       throw failure("declined", "Not started. The arm stays where it is.");
     change(current, { stage: "grip" });
-    let picture = null;
-    const before = await kit.readSetup(setupFile).catch(() => ({ look: [] }));
-    let setup = await kit.lessons.grasp({
-      arm,
-      cameras,
-      setup: before,
-      pad: String(pad),
-      say,
-      save: async (image) => {
-        picture = image;
-        return "kept by the dashboard";
-      },
-      ask: async (question) => (/stripe/.test(question) ? String(stripeIn(kit, picture)) : "y"),
-    });
+    const table = tableMm();
+    const gripMm = (table ?? 0) + BOX_MM.height / 2;
+    say(
+      `Gripping ${gripMm} mm up, half a box above the table${table === null ? ", taken to be at 0 mm as RUA gives no height" : ""}.`,
+    );
+    // Straight up or down to where it looks from, wherever the claw was resting.
+    for (let left = gripMm + RISE_MM - (await arm.state()).toolMm[2]; Math.abs(left) > 1; ) {
+      abort.signal.throwIfAborted();
+      const z = Math.round(Math.sign(left) * Math.min(100, Math.abs(left)) * 10) / 10;
+      await arm.move([{ shift: { x: 0, y: 0, z } }]);
+      left -= z;
+    }
+    const image = await cameras.wrist(abort.signal);
+    const unit = Math.round(0.8 * stripeIn(kit, image) * 10) / 10;
+    const boxes = kit.locateBoxes(image, unit);
+    if (boxes.length !== 1)
+      throw failure("setup", `The arm camera sees ${boxes.length} boxes, not the one under the claw. Check the light and what else is in view.`);
+    const view = kit.viewOf(boxes[0]);
+    if (kit.surface(image, kit.spotOf({ view, unit })).visible < 0.98)
+      throw failure("setup", "The box is too close to the edge of the arm camera's picture to learn from.");
+    const workMm = (await arm.state()).toolMm[2];
+    say(`Sees the box at ${Math.round(view.x)}, ${Math.round(view.y)} in its picture, from ${workMm} mm up.`);
+    let setup = {
+      ...(await kit.readSetup(setupFile).catch(() => ({}))),
+      grasp: { gripMm, workMm, padMm: pad, unit, picture: { width: image.width, height: image.height }, view },
+      look: [],
+    };
 
     change(current, { stage: "look" });
     const { joints } = await arm.state();

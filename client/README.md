@@ -53,12 +53,15 @@ Open the Control link. Before the first mission on a table, the arm has to
 learn two things, and **Learn from a box** on the tab does both in about a
 minute. It replaces the lessons typed in a terminal.
 
-1. Put one box on the table beside the arena, between the open jaws at the
-   height to grip it, with the claw pointing straight down. With the motors
-   off, move the arm by hand. Give the arena's thickness in mm.
-2. Press **Learn from a box**. The arm rises 100 mm, measures the box in its
-   camera's picture, then turns its shoulder each way to choose where to look
-   from. That turn has to pass over both the arena and clear table, so widen
+1. Put one box on the table beside the arena, under the open jaws so that
+   they would close on it, with the claw pointing straight down. The claw can
+   be at any height. Give the arena's thickness in mm.
+2. Press **Learn from a box**. The arm moves to 12 cm above the table,
+   measures the box in its camera's picture, then turns its shoulder each way
+   to choose where to look from. The height to grip at is not measured. It is
+   2 cm above the table, half the height of the 4 × 4 × 7 cm boxes, plus the
+   arena's thickness for a box on the arena. `BOX_MM` in `lib/missions.mjs`
+   holds that size. That turn has to pass over both the arena and clear table, so widen
    **Look** if it doesn't. The result is saved as `tasks/setup.json`.
 
 Every mission then runs the same way, so there is nothing to check before it:

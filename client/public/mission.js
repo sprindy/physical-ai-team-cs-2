@@ -132,7 +132,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     el(
       "p",
       { class: "hint" },
-      "Once per table. Put one box between the open jaws, at the height to grip it. The arm works out the rest in about a minute.",
+      "Once per table. Put one box under the open jaws, so that they would close on it. The arm works out the rest in about a minute. It grips 2 cm above the table, for boxes of 4 × 4 × 7 cm.",
     ),
   );
   const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, learn, power, keyForm);

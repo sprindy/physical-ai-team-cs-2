@@ -157,6 +157,8 @@ export function createRobotFeed({
       (record.cameras ?? []).some((camera) => camera.name === name),
     /** The cameras as last listed, without asking RUA again. */
     cameras: () => record.cameras ?? [],
+    /** The table's height in mm as RUA last gave it, or null if it hasn't. */
+    tableHeight: () => telemetry?.limits?.tableHeight ?? null,
     /** Calls `listener(event, data)` until the returned function is called. */
     subscribe(listener) {
       listeners.add(listener);

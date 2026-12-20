@@ -474,8 +474,8 @@ export function describePrompt({ kind, counts, stops, zone, sweep }, { mode }) {
     };
   if (kind === "learn")
     return {
-      title: "Is a box between the jaws?",
-      text: `Put one box on the table beside the arena, between the open jaws at the height to grip it, with the claw pointing straight down and no other box near. The arm then rises 100 mm and turns ${sweep}° each way to choose where to look from. That turn has to pass over both the arena and clear table. Keep it clear, with someone at the power cutoff.`,
+      title: "Is a box under the claw?",
+      text: `Put one box on the table beside the arena, under the open jaws so that they would close on it, with the claw pointing straight down and no other box near. The arm then moves to 12 cm above the table and turns ${sweep}° each way to choose where to look from. That turn has to pass over both the arena and clear table. Keep it clear, with someone at the power cutoff.`,
       yes: "Learn from it",
       no: "Cancel",
     };
