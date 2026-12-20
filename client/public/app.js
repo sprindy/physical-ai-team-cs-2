@@ -3,6 +3,7 @@ import { createCommandPanel } from "./commands.js";
 import { api, controlKey, createList, el, setText } from "./dom.js";
 import {
   cameraViews,
+  drawArmTracker,
   sessionDisplay,
   describeArm,
   describeJob,
@@ -343,6 +344,21 @@ const showJoints = createList($("joints"), createJoints);
 const showFacts = createList($("facts"), createFacts);
 const commandPanel = createCommandPanel($("commands"));
 
+let feedbackAt = -Infinity;
+function renderArm() {
+  const age = performance.now() - feedbackAt;
+  const arm = live.connected && !document.hidden && !live.telemetry?.error
+    ? live.telemetry?.arms?.[0] : null;
+  const pose = drawArmTracker($("arm-scene"), arm, age);
+  setText($("arm-state"), pose ? "Live" : "Unavailable");
+  setText($("arm-position"), pose ?? "Waiting for fresh arm data");
+}
+
+function clearArm() {
+  feedbackAt = -Infinity;
+  renderArm();
+}
+
 let sessionAt = -Infinity;
 function renderSession() {
   const fresh = live.connected && performance.now() - sessionAt < 10000;
@@ -394,12 +410,17 @@ function connect() {
       handle(JSON.parse(data));
       render();
     });
-  on("telemetry", (data) => (live.telemetry = data));
+  on("telemetry", (data) => {
+    live.telemetry = data;
+    feedbackAt = performance.now();
+    renderArm();
+  });
   on("status", (data) => {
     sessionAt = performance.now();
     live.status = data;
   });
   source.onerror = () => {
+    clearArm();
     sessionAt = -Infinity;
     renderSession();
   };
@@ -432,6 +453,7 @@ async function checkConnection() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     sessionAt = -Infinity;
+    clearArm();
     tracking.clear();
     source?.close();
     source = null;
@@ -465,6 +487,8 @@ for (const tab of tabs) {
 openTab(controlKey ? $("tab-commands") : $("tab-readings"));
 addEventListener("hashchange", () => location.reload());
 setInterval(renderSession, 1000);
+setInterval(renderArm, 1000);
+renderArm();
 setInterval(checkConnection, 1_000);
 if (!document.hidden) connect();
 render();
