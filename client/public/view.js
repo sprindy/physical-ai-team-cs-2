@@ -213,3 +213,16 @@ export function cameraViews(cameras) {
     name === "overhead" ? 0 : /(^|_)wrist$/.test(name) ? 1 : 2;
   return [...cameras].sort((a, b) => rank(a) - rank(b));
 }
+
+export function sessionDisplay(session) {
+  if (!session) return { names: "Unknown", note: "Waiting for session data" };
+  if (["none", "ended"].includes(session.state))
+    return { names: "No active session", note: "No connected clients" };
+  const clients = session.clients;
+  if (!clients.length)
+    return { names: "Nobody connected", note: "No connected clients" };
+  return {
+    names: clients.join(" · "),
+    note: `${clients.length} connected · Command sender unknown`,
+  };
+}

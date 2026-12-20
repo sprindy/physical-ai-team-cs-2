@@ -171,3 +171,13 @@ figcaption { justify-content: space-between; flex-wrap: wrap; }
 #fusion { margin-top: .5rem; font-size: .9rem; color: var(--muted); }
 #fusion[data-paired="true"] { color: var(--good); font-weight: 600; }
 #fusion[data-paired="true"]::before { content: "◎ Both cameras · "; }
+
+.robot-summary { display: grid; grid-template-columns: 1fr minmax(16rem, 34%); gap: 1rem; align-items: center; margin: 1rem 0 1.5rem; }
+.robot-summary #arms-status { margin: 0; min-width: 0; }
+#operators { padding: .25rem 0 .25rem 1.25rem; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
+#operators p { color: var(--muted); font-size: .875rem; }
+#operators strong { display: block; font-size: 1.2rem; margin: .12rem 0; }
+@media (max-width: 42rem) {
+  .robot-summary { grid-template-columns: 1fr; }
+  #operators { padding-left: .8rem; }
+}
