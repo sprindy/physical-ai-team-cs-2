@@ -1,4 +1,4 @@
-import { setupTracking } from "/object-detection/scene.js";
+import { setupFusion, frameTimes } from "/camera-fusion/dashboard.js";
 import { createCommandPanel } from "./commands.js";
 import { api, controlKey, createList, el, setText } from "./dom.js";
 import {
@@ -18,7 +18,7 @@ const QUIET_AFTER_MS = 8_000;
 const FROZEN_AFTER_MS = 4_000;
 
 const $ = (id) => document.getElementById(id);
-const tracking = setupTracking($("scene"), $("orbit"), $("reset-scene"), $("located"));
+const tracking = setupFusion($("scene"), $("orbit"), $("reset-scene"), $("located"), $("fusion"));
 const live = { connected: true, refused: false, telemetry: null, status: null };
 let source = null;
 let heardAt = 0;
@@ -78,6 +78,7 @@ function createCamera({ name, available }) {
     });
     if (response.status === 204) return;
     if (!response.ok) throw new Error(await response.text());
+    const times = frameTimes(response.headers);
     const picture = await response.blob();
     seen = response.headers.get("x-frame-id");
     if (shownUrl) URL.revokeObjectURL(shownUrl);
@@ -85,7 +86,7 @@ function createCamera({ name, available }) {
     image.src = shownUrl;
     await image.decode();
     if (stopped.signal.aborted || document.hidden) return;
-    if (name === "overhead") tracking.update(image);
+    tracking.update(name, image, times);
     shownAt = performance.now();
     problem = "";
   }
@@ -114,7 +115,7 @@ function createCamera({ name, available }) {
     node.classList.toggle("frozen", frozen);
     setText(badge, frozen ? (shownAt === null ? "Connecting" : "Stalled") : "Live");
     if (!frozen) return;
-    if (name === "overhead") tracking.clear("Waiting for fresh frames");
+    tracking.clear(name, image);
     const what =
       shownAt === null
         ? "No picture yet."
@@ -126,7 +127,7 @@ function createCamera({ name, available }) {
   return {
     node,
     remove() {
-      if (name === "overhead") tracking.clear("Waiting for iPhone");
+      tracking.clear(name, image);
       stopped.abort();
       clearInterval(timer);
       if (shownUrl) URL.revokeObjectURL(shownUrl);
@@ -413,7 +414,7 @@ async function checkConnection() {
 // Hidden tabs stop listening, so a forgotten tab costs the robot nothing.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    tracking.clear("Waiting for fresh frames");
+    tracking.clear();
     source?.close();
     source = null;
     return;

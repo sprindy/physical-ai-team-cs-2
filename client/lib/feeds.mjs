@@ -202,7 +202,7 @@ export function createCameraHub({
       const stamp = response.headers.get("x-captured-at-unix-ns");
       camera.nextAt = started + refreshMs;
       if (stamp && stamp === camera.frame?.stamp) return; // Nothing new yet.
-      camera.frame = { id: String(++lastId), jpeg, stamp };
+      camera.frame = { id: String(++lastId), jpeg, stamp, receivedAt: performance.now() };
       result = { frame: camera.frame };
     } catch (error) {
       camera.nextAt = performance.now() + retryMs;

@@ -392,3 +392,11 @@ test("the dashboard exposes only the two public object detection modules", async
     assert.equal(response.status, 404);
   }
 });
+
+test("only public camera fusion scripts are served", async () => {
+  await startApp();
+  for (const file of ["fusion.js", "dashboard.js", "test/fusion.test.mjs", "package.json"]) {
+    const response = await fetch(`${origin}/camera-fusion/${file}`);
+    assert.equal(response.status, file.endsWith(".js") ? 200 : 404);
+  }
+});

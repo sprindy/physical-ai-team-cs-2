@@ -1,0 +1,6 @@
+{
+  "name": "cs2-camera-fusion",
+  "type": "module",
+  "private": true,
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

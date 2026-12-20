@@ -167,3 +167,7 @@ figcaption { justify-content: space-between; flex-wrap: wrap; }
 
 .pad-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 #stage > section { margin-top: 0; }
+
+#fusion { margin-top: .5rem; font-size: .9rem; color: var(--muted); }
+#fusion[data-paired="true"] { color: var(--good); font-weight: 600; }
+#fusion[data-paired="true"]::before { content: "◎ Both cameras · "; }

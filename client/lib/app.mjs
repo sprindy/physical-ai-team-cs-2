@@ -7,6 +7,8 @@ import { CommandError, isStop } from "./commands.mjs";
 import { isLoopback } from "./upstream.mjs";
 
 const FILES = {
+  "/camera-fusion/dashboard.js": ["../../camera-fusion/dashboard.js", "text/javascript; charset=utf-8"],
+  "/camera-fusion/fusion.js": ["../../camera-fusion/fusion.js", "text/javascript; charset=utf-8"],
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/commands.js": ["commands.js", "text/javascript; charset=utf-8"],
@@ -92,6 +94,12 @@ export function createApp({
       "content-length": result.frame.jpeg.length,
       "cache-control": "no-store",
       "x-frame-id": result.frame.id,
+      ...(Number.isFinite(result.frame.receivedAt)
+        ? { "x-frame-age-ms": Math.round(performance.now() - result.frame.receivedAt) }
+        : {}),
+      ...(/^\d{18,20}$/.test(result.frame.stamp)
+        ? { "x-captured-at-unix-ns": result.frame.stamp }
+        : {}),
     });
     response.end(result.frame.jpeg);
   }
