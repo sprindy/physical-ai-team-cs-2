@@ -369,6 +369,7 @@ async function checkPlaced(run, zone) {
 }
 
 async function find(run, zone) {
+  run.stage("observe");
   const { target } = await search(run, { zone });
   const { x, y } = target.box;
   return {
@@ -387,10 +388,12 @@ export async function checkOpen(run) {
 }
 
 export async function transfer(run, zone, overview) {
-  const { say, setup } = run;
+  const { say, setup, stage } = run;
   const from = opposite[zone];
   await checkOpen(run);
+  stage("observe");
   const { target, spot } = await search(run, { zone: from, spot: zone, overview });
+  stage("align");
   await goToStop(run, target.stop);
   if (target.position) await goOver(run, target.position);
   const { boxes } = await look(run);
@@ -404,8 +407,10 @@ export async function transfer(run, zone, overview) {
 
   say("Lining up.");
   await lineUp(run, box);
+  stage("pick");
   say("Picking it up.");
   const grip = await pick(run, from);
+  stage("carry");
   say(`Carrying it to the clear spot ${place[zone]}.`);
   await goToStop(run, spot);
   await checkHeld(run, grip);
@@ -416,7 +421,9 @@ export async function transfer(run, zone, overview) {
       throw new TaskError("declined", "Drop not confirmed. The claw stays closed.");
     await checkHeld(run, grip);
   }
+  stage("place");
   await letGo(run, zone);
+  stage("verify");
   await checkPlaced(run, zone);
   return lookOverhead(run);
 }
@@ -440,7 +447,9 @@ export const tasks = {
 
 /**
  * `confirm` runs before motion. Optional `confirmDrop` runs at working height
- * over the destination. On failure the error flags a potentially held box.
+ * over the destination. `stage` hears each step of a transfer as it starts:
+ * observe, align, pick, carry, place, verify. On failure the error says whether
+ * the claw may hold a box, in its message and as `holding`.
  */
 export async function runTask(name, options) {
   if (!Object.hasOwn(tasks, name)) throw new TaskError("unknown", `No task "${name}".`);
@@ -449,7 +458,11 @@ export async function runTask(name, options) {
 
 // Keep one set of taught stops, deadline and abort state across related moves.
 export async function withTaskSession(
-  { arm, cameras, setup, signal, minutes = 5, say = () => {}, confirm, confirmDrop }, execute,
+  {
+    arm, cameras, setup, signal, minutes = 5, say = () => {}, confirm, confirmDrop,
+    stage = () => {}, progress = () => {},
+  },
+  execute,
 ) {
   checkSetup(setup);
   const run = {
@@ -459,6 +472,8 @@ export async function withTaskSession(
     signal,
     say,
     confirmDrop,
+    stage,
+    progress,
     stops: planStops(setup.look),
     at: null, // The stop the arm was last at,
     onStop: false, // and whether it is still exactly there.
@@ -472,7 +487,10 @@ export async function withTaskSession(
     return await execute(run);
   } catch (error) {
     const reason = signal?.aborted ? new TaskError("stopped", "Stopped.") : error;
-    if (run.holding) reason.message += " The claw may still hold a box.";
+    if (run.holding) {
+      reason.message += " The claw may still hold a box.";
+      reason.holding = true;
+    }
     throw reason;
   }
 }

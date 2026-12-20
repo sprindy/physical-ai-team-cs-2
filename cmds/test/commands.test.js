@@ -40,6 +40,34 @@ test("a round trip reuses the same scene and asks before every drop", async () =
   assert.equal(pickups(world), 4);
 });
 
+test("whoever watches hears each step and the count after every box", async () => {
+  const world = batchScene(false);
+  const stages = [];
+  const counts = [];
+  world.stage = (name) => stages.push(name);
+  world.progress = (now) => counts.push(now);
+  await commands["boxes-in"](world);
+  const lap = ["observe", "align", "pick", "carry", "place", "verify"];
+  assert.deepEqual(stages, ["observe", ...lap, ...lap]);
+  assert.deepEqual(counts, [
+    { moved: 0, left: 2, total: 2, counts: { in: 0, out: 2 } },
+    { moved: 1, left: 1, total: 2, counts: { in: 1, out: 1 } },
+    { moved: 2, left: 0, total: 2, counts: { in: 2, out: 0 } },
+  ]);
+});
+
+test("a stop while carrying says the claw may hold a box", async () => {
+  const world = batchScene(true);
+  const stop = new AbortController();
+  world.signal = stop.signal;
+  world.stage = (name) => name === "carry" && stop.abort();
+  await assert.rejects(commands["boxes-out"](world), { code: "stopped", holding: true });
+  // A grasp that closed on nothing leaves nothing to hold.
+  const empty = batchScene(true);
+  empty.slippery = true;
+  await assert.rejects(commands["boxes-out"](empty), (error) => error.code === "missed" && !error.holding);
+});
+
 test("no overhead image or no detections cannot establish completion", async () => {
   const world = batchScene(false);
   world.boxes.length = 0;

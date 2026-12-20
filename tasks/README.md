@@ -134,3 +134,12 @@ OBSERVE -> VALIDATE -> PLAN -> CONFIRM -> PICK -> VERIFY_PICK -> PLACE -> VERIFY
 ```
 
 `CONFIRM` is mandatory for instructions that change the arena state. For an unambiguous and low-risk demo, confirmation can be a task status shown to the human before the first motion. If uncertainty is present, pause and request human input instead.
+
+### Follow a task from another program
+
+`runTask` and `withTaskSession` take two optional functions, which the [dashboard](../client/README.md#run-a-mission) uses to show a task as it runs.
+
+- `stage(name)` is called as each step of a transfer starts: `observe`, `align`, `pick`, `carry`, `place`, `verify`. `OBSERVE` to `PLAN` above are `observe` and `align`. The two `VERIFY` states are checks inside `pick`, `carry` and `verify`.
+- `progress({ moved, left, total, counts })` is called by the all-box commands with the overhead count before the first box and after each one.
+
+An error that ends a task has a `code`. Its `holding` is true if the claw may still hold a box.

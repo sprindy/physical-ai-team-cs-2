@@ -11,9 +11,13 @@ export const commands = {
 
 async function moveAll(options, to, task) {
   const from = to === "in" ? "out" : "in";
+  options.stage?.("observe");
   let frame = await lookOverhead(options);
   let counts = inventory(frame);
   const total = counts.in + counts.out;
+  // Whoever watches, such as the dashboard, hears the count before and after each box.
+  const report = (moved) => options.progress?.({ moved, left: counts[from], total, counts });
+  report(0);
   const confirm = options.confirm && ((stops) => options.confirm(stops, counts));
   return withTaskSession({ ...options, confirm }, async (run) => {
     if (confirm) {
@@ -34,7 +38,7 @@ async function moveAll(options, to, task) {
       if (next[from] !== counts[from] - 1 || next[to] !== counts[to] + 1)
         throw new TaskError("progress", "Expected exactly one box to change sides. Check the scene.");
       counts = next;
-      moved++;
+      report(++moved);
     }
     await checkOpen(run);
     run.say(`All ${total} boxes ${to === "in" ? "inside" : "outside"}. Stopping.`);
