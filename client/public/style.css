@@ -51,8 +51,8 @@ symbol .ring { fill: none; stroke: var(--level); stroke-width: 3; }
 [data-level="bad"] { --level: var(--bad); }
 [data-level="idle"] { --level: var(--muted); }
 
-/* A 4:3 camera beside a 2:3 mat at these widths gives both the same height. */
-#stage { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; align-items: start; }
+/* Phone and reference above wrist and telemetry. */
+#stage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 #cameras, #mats { display: grid; gap: 1rem; }
 .screen { position: relative; aspect-ratio: 4 / 3; background: #0c1411; border-radius: 4px; overflow: hidden; }
 .screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -149,14 +149,18 @@ dd { text-align: right; overflow-wrap: anywhere; min-width: 0; font-variant-nume
   .marker, .goal { transition: none; }
 }
 
-/* Both camera frames stay fully visible, including portrait phone video. */
-#stage.multi { grid-template-columns: minmax(0, 1fr); }
-#stage section, #cameras figure { min-width: 0; }
-.multi #mats { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 20rem)); }
-figcaption { display: flex; gap: 0.5rem; justify-content: space-between; align-items: baseline; }
-.feed-status { font-size: 0.9rem; color: var(--good); }
-.frozen .feed-status, #camera-help { color: var(--muted); }
-#camera-help { margin-top: 0.75rem; }
-@media (min-width: 46.01rem) {
-  .multi #cameras { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
+
+#stage > * { min-width: 0; }
+#camera-help { display: grid; align-content: center; text-align: center; gap: .5rem; color: #dae9e5; padding: 1rem; }
+#camera-help strong { font-size: 1.25rem; }
+#scene { display: block; width: 100%; height: auto; cursor: grab; touch-action: pan-y; }
+#scene:active { cursor: grabbing; }
+.scene-tools, figcaption { display: flex; gap: .75rem; align-items: center; }
+figcaption { justify-content: space-between; flex-wrap: wrap; }
+.scene-tools { margin-top: .55rem; font-size: .9rem; }
+#orbit { flex: 1; min-width: 0; accent-color: var(--good); }
+.feed-status { font-size: .9rem; color: var(--good); }
+.frozen .feed-status { color: var(--muted); }
+#mats { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 19rem)); }
+[data-tab="commands"] #stage { display: grid; grid-template-columns: minmax(0, 1fr); }
+[data-tab="commands"] #cameras { grid-row: 2; }

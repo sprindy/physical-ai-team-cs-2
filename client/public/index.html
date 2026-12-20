@@ -28,10 +28,23 @@
       </div>
       <div id="layout">
         <div id="stage">
-          <section aria-label="Live cameras">
-            <div id="cameras"></div>
-            <p id="camera-help" hidden>For a second angle, start the phone stream named <code>overhead</code>.</p>
+          <section id="phone" aria-label="iPhone camera">
+            <div id="overhead"></div>
+            <div id="camera-help" class="screen">
+              <strong>Waiting for iPhone</strong>
+              <span>Start the phone stream named <code>overhead</code>.</span>
+            </div>
           </section>
+          <figure id="boxes">
+            <canvas id="scene" class="screen" width="1000" height="750" aria-label="3D reference layout with four upright cartons and one carton lying in front"></canvas>
+            <figcaption><strong>3D · Five boxes</strong><span>Reference · not live</span></figcaption>
+            <div class="scene-tools">
+              <label for="orbit">Rotate</label>
+              <input type="range" id="orbit" min="-180" max="180" value="14" />
+              <button id="reset-scene" type="button">Reset</button>
+            </div>
+          </figure>
+          <section id="cameras" aria-label="Wrist and other cameras"></section>
           <div id="mats"></div>
         </div>
         <div id="readings" role="tabpanel" aria-labelledby="tab-readings">
