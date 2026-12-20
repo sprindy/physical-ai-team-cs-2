@@ -1,4 +1,4 @@
-import { locate, assignIds } from "../object-detection/tracking.js";
+import { locate, assignIds, findArm } from "../object-detection/tracking.js";
 import { setupScene, drawOverlay } from "../object-detection/scene.js";
 import { fuse, valid } from "./fusion.js";
 
@@ -29,6 +29,26 @@ export function setupFusion(canvas, slider, reset, status, summary) {
   const buffer = document.createElement("canvas");
   const pixels = buffer.getContext("2d", { willReadFrequently: true });
   const samples = new Map();
+  const preview = document.createElement("canvas");
+  function cameraArm(canvas) {
+    const phone = samples.get("phone");
+    if (!phone?.arm || !valid(phone, Date.now())) return false;
+    const ctx = canvas.getContext("2d");
+    const scale = Math.min(
+      canvas.width / preview.width,
+      canvas.height / preview.height,
+    );
+    const w = preview.width * scale,
+      h = preview.height * scale;
+    ctx.drawImage(
+      preview,
+      (canvas.width - w) / 2,
+      (canvas.height - h) / 2,
+      w,
+      h,
+    );
+    return true;
+  }
   function discard(role) {
     samples.get(role)?.overlay?.remove();
     samples.delete(role);
@@ -43,7 +63,10 @@ export function setupFusion(canvas, slider, reset, status, summary) {
     summary.textContent = result.message;
     summary.dataset.paired = String(result.links.length > 0);
     for (const [role, s] of samples) {
-      if (!s.frame) continue;
+      if (!s.frame) {
+        if (s.arm) markArm(s.overlay, s.arm);
+        continue;
+      }
       const wrist = role === "wrist" && result.source !== "Wrist";
       const boxes = wrist
         ? s.frame.boxes.flatMap((box) => {
@@ -55,6 +78,7 @@ export function setupFusion(canvas, slider, reset, status, summary) {
             paired: result.links.some((link) => link.id === box.id),
           }));
       drawOverlay(s.overlay, { ...s.frame, boxes });
+      if (s.arm) markArm(s.overlay, s.arm);
     }
   }
   function clear(name, image) {
@@ -81,9 +105,15 @@ export function setupFusion(canvas, slider, reset, status, summary) {
     buffer.width = Math.round(image.naturalWidth * ratio);
     buffer.height = Math.round(image.naturalHeight * ratio);
     pixels.drawImage(image, 0, 0, buffer.width, buffer.height);
-    const found = locate(
-      pixels.getImageData(0, 0, buffer.width, buffer.height),
-    );
+    const rgba = pixels.getImageData(0, 0, buffer.width, buffer.height);
+    const arm = role === "phone" ? findArm(rgba) : null;
+    if (arm) {
+      preview.width = buffer.width;
+      preview.height = buffer.height;
+      preview.getContext("2d").drawImage(buffer, 0, 0);
+      markArm(preview, arm);
+    }
+    const found = locate(rgba, { preview: true });
     const frame = fullPad(found, buffer.width, buffer.height)
       ? assignIds(found, old?.frame)
       : null;
@@ -95,9 +125,33 @@ export function setupFusion(canvas, slider, reset, status, summary) {
     }
     overlay.width = buffer.width;
     overlay.height = buffer.height;
-    samples.set(role, { image, frame, overlay, ...times });
+    samples.set(role, { image, frame, overlay, arm, ...times });
     render();
   }
   render();
-  return { update, clear };
+  return { update, clear, cameraArm };
+}
+
+function markArm(canvas, { base, inner }) {
+  const ctx = canvas.getContext("2d");
+  ctx.save();
+  ctx.strokeStyle = "#ffc83d";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(base.x, base.y);
+  ctx.lineTo(inner.x, inner.y);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(inner.x, inner.y, 9, 0, 2 * Math.PI);
+  ctx.stroke();
+  const x = Math.max(0, Math.min(canvas.width - 88, inner.x + 12));
+  const y = Math.max(0, Math.min(canvas.height - 24, inner.y + 8));
+  ctx.fillStyle = "#ffc83d";
+  ctx.fillRect(x, y, 88, 24);
+  ctx.font = "bold 14px system-ui";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#102923";
+  ctx.fillText("Forearm", x + 44, y + 12);
+  ctx.restore();
 }

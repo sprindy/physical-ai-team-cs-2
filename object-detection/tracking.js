@@ -67,7 +67,8 @@ function padOutline(points) {
 
 // Locate the printed red end stripe, then search both normal directions
 // for the white label and blue end cap. Units scale with the pad size.
-function carton(points, unit, sample) {
+function carton(points, unit, sample, preview) {
+  const ratios = preview ? [1.2, 1.45, 1.7, 1.95, 0.72, 0.85, 0.97] : [1.2, 1.45, 1.7, 1.95];
   let best = null;
   for (let deg = 0; deg < 360; deg += 5) {
     const angle = (deg * Math.PI) / 180;
@@ -90,7 +91,7 @@ function carton(points, unit, sample) {
         continue;
       const x = (u * sum) / n - (v * (lo + hi)) / 2,
         y = (v * sum) / n + (u * (lo + hi)) / 2;
-      for (const ratio of [1.2, 1.45, 1.7, 1.95]) {
+      for (const ratio of ratios) {
         const length = unit * ratio;
         let white = 0,
           blue = 0;
@@ -103,7 +104,7 @@ function carton(points, unit, sample) {
             if (i >= 8 && color === 2) blue++;
           }
         }
-        if (white < 18 || blue < 5) continue;
+        if (white < (ratio < 1 ? 9 : 18) || blue < 5) continue;
         const score =
           white + 2 * blue + (30 * span) / unit + (120 * n) / (unit * unit);
         if (!best || score > best.score)
@@ -140,7 +141,7 @@ function cartonMasks({ data, width, height }) {
 }
 
 // Cartons of about the given size, best first, each with its red pixels.
-function cartons(image, unit) {
+function cartons(image, unit, preview = false) {
   const { width, height } = image;
   const { red, colors } = cartonMasks(image);
   const sample = (x, y) =>
@@ -150,7 +151,7 @@ function cartons(image, unit) {
   const found = [];
   for (const points of components(red, width, 0.065 * unit * unit)) {
     if (points.length > 0.7 * unit * unit) continue;
-    const box = carton(points, unit, sample);
+    const box = carton(points, unit, sample, preview);
     if (box) found.push({ box, points });
   }
   found.sort((a, b) => b.box.score - a.box.score);
@@ -161,19 +162,32 @@ function cartons(image, unit) {
   return distinct;
 }
 
-export function locate(image) {
+// Only the dashboard opts into partial cartons and inferred pad edges.
+export function locate(image, { preview = false } = {}) {
   const { data, width, height } = image;
   const size = width * height;
   const dark = new Uint8Array(size);
   for (let i = 0; i < size; i++)
     dark[i] = isDark(data[4 * i], data[4 * i + 1], data[4 * i + 2]);
-  const pad = components(dark, width, size * 0.035)
+  const surfaces = components(dark, width, size * 0.035);
+  let pad = surfaces
     .map(padOutline)
     .filter(Boolean)
     .sort((a, b) => b.area - a.area)[0];
+  if (preview && (
+    !pad ||
+    pad.corners.some(
+      (p) => p.x < 2 || p.y < 2 || p.x >= width - 2 || p.y >= height - 2,
+    )
+  )) {
+    pad = surfaces
+      .map((points) => robustPad(points, width, height))
+      .filter(Boolean)
+      .sort((a, b) => b.area - a.area)[0];
+  }
   if (!pad) return null;
   const unit = Math.sqrt(pad.area) * 0.2;
-  const boxes = cartons(image, unit).map(({ box }) => {
+  const boxes = cartons(image, unit, preview).map(({ box }) => {
     const clearance = Math.min(
       ...pad.corners.map((p, i) => {
         const next = pad.corners[(i + 1) % 4];
@@ -184,6 +198,7 @@ export function locate(image) {
       Math.abs(clearance) < unit * 0.15 ? "edge" : clearance > 0 ? "in" : "out";
     return box;
   });
+  if (pad.estimated && boxes.length < 2) return null;
   return { corners: pad.corners, boxes: boxes.slice(0, 5), unit };
 }
 
@@ -308,4 +323,99 @@ export function assignIds(frame, previous) {
     }
   }
   return frame;
+}
+
+// Trim sparse protrusions (wires and the wrist touching the pad) before
+// fitting an oriented rectangle. Sample uniformly to bound per-frame cost.
+function robustPad(points, width, height) {
+  const sample = points.filter(
+    (_, i) => i % Math.ceil(points.length / 750) === 0,
+  );
+  const border = points.filter(
+    (p) => p.x < 2 || p.y < 2 || p.x >= width - 2 || p.y >= height - 2,
+  );
+  // A narrow cable may reach the image edge. Reject broad clipped surfaces.
+  if (border.length > Math.sqrt(points.length) * 0.45) return null;
+  const trim = Math.floor(sample.length * (border.length ? 0.035 : 0.022));
+  let best;
+  for (let deg = -45; deg < 45; deg += 3) {
+    const c = Math.cos((deg * Math.PI) / 180),
+      s = Math.sin((deg * Math.PI) / 180);
+    const xs = sample.map((p) => p.x * c + p.y * s).sort((a, b) => a - b);
+    const ys = sample.map((p) => p.y * c - p.x * s).sort((a, b) => a - b);
+    const l = xs[trim],
+      r = xs.at(-1 - trim),
+      t = ys[trim],
+      b = ys.at(-1 - trim);
+    const area = (r - l) * (b - t);
+    if (best && best.area <= area) continue;
+    const corners = [
+      [l, t],
+      [r, t],
+      [r, b],
+      [l, b],
+    ].map(([x, y]) => ({ x: x * c - y * s, y: x * s + y * c }));
+    best = { area, corners, estimated: true, aspect: (r - l) / (b - t) };
+  }
+  if (
+    best.aspect < 0.48 ||
+    best.aspect > 2.1 ||
+    points.length < best.area * 0.42 ||
+    best.corners.some(
+      (p) => p.x < 2 || p.y < 2 || p.x >= width - 2 || p.y >= height - 2,
+    )
+  )
+    return null;
+  return best;
+}
+
+// Locate the visible dark forearm entering from the frame boundary. The
+// contrasting white housing near its inner end helps exclude black cables.
+// This estimates a link axis in pixels, never the gripper tip or depth.
+export function findArm({ data, width, height }) {
+  const size = width * height;
+  const mask = new Uint8Array(size);
+  for (let i = 0; i < size; i++)
+    mask[i] = Math.max(data[4 * i], data[4 * i + 1], data[4 * i + 2]) < 48;
+  const edge = (p) => Math.min(p.x, p.y, width - 1 - p.x, height - 1 - p.y);
+  for (const pts of components(mask, width, size * 0.012).sort(
+    (a, b) => b.length - a.length,
+  )) {
+    if (pts.length > size * 0.16 || !pts.some((p) => edge(p) < 3)) continue;
+    const mean = (fn) => pts.reduce((sum, p) => sum + fn(p), 0) / pts.length;
+    const x = mean((p) => p.x),
+      y = mean((p) => p.y);
+    const xx = mean((p) => (p.x - x) ** 2),
+      yy = mean((p) => (p.y - y) ** 2);
+    const xy = mean((p) => (p.x - x) * (p.y - y));
+    const angle = Math.atan2(2 * xy, xx - yy) / 2;
+    const u = Math.cos(angle),
+      v = Math.sin(angle);
+    const spread = Math.hypot(xx - yy, 2 * xy) / (xx + yy);
+    if (spread < 0.48 || spread > 0.965) continue;
+    const sorted = pts
+      .map((p) => (p.x - x) * u + (p.y - y) * v)
+      .sort((a, b) => a - b);
+    const ends = [0.04, 0.96]
+      .map((q) => {
+        const d = sorted[Math.floor(q * sorted.length)];
+        return { x: x + d * u, y: y + d * v };
+      })
+      .sort((a, b) => edge(a) - edge(b));
+    const [base, inner] = ends;
+    const length = distance(base, inner);
+    if (length < Math.min(width, height) * 0.22 || edge(inner) < length * 0.24)
+      continue;
+    let white = 0;
+    for (let i = -6; i <= 6; i++)
+      for (let j = -6; j <= 6; j++) {
+        const a = Math.round(inner.x + i * length * 0.05),
+          b = Math.round(inner.y + j * length * 0.05);
+        if (a < 0 || a >= width || b < 0 || b >= height) continue;
+        const k = 4 * (b * width + a);
+        if (Math.min(data[k], data[k + 1], data[k + 2]) > 155) white++;
+      }
+    if (white >= 28) return { base, inner };
+  }
+  return null;
 }

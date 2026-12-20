@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { locate, locateBoxes, surface, assignIds } from "../tracking.js";
+import { findArm, locate, locateBoxes, surface, assignIds } from "../tracking.js";
 
 function scene(centers, pad = true) {
   const width = 360,
@@ -103,4 +103,29 @@ test("a surface tells pad, table and cartons apart, and what is out of view", ()
   const half = at(160, 60);
   assert.ok(half.dark > 0.3 && half.light > 0.3);
   assert.ok(at(0, 0).visible < 0.4);
+});
+
+test("edge-connected forearm can be tracked independently of the pad", () => {
+  const frame = scene([], false);
+  assert.equal(findArm(frame), null);
+  for (let y = 145; y < 240; y++) {
+    for (let x = 42; x < 74; x++)
+      frame.data.set([12, 12, 12, 255], 4 * (y * frame.width + x));
+  }
+  const arm = findArm(frame);
+  assert.ok(arm && arm.inner.y < 160 && arm.base.y > 230);
+  assert.equal(locate(frame, { preview: true }), null);
+});
+
+test("a narrow dark connection to the pad does not hide cartons", () => {
+  const frame = scene([
+    [190, 80],
+    [245, 150],
+  ]);
+  for (let y = 108; y < 115; y++)
+    for (let x = 0; x < 120; x++)
+      frame.data.set([10, 10, 10, 255], 4 * (y * frame.width + x));
+  const result = locate(frame, { preview: true });
+  assert.equal(result.boxes.length, 2);
+  assert.ok(result.corners.every((p) => p.x > 100));
 });
