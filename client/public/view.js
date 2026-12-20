@@ -206,3 +206,36 @@ export function describeControl(control) {
 /** Builds what to send for a command, with its value if it takes one. */
 export const phraseFor = ({ name, input }, value) =>
   input ? `${name} ${value} ${input.unit}` : name;
+
+// Keep the overhead and wrist views in predictable positions across reconnects.
+export function cameraViews(cameras) {
+  const rank = ({ name }) =>
+    name === "overhead" ? 0 : /(^|_)wrist$/.test(name) ? 1 : 2;
+  return [...cameras].sort((a, b) => rank(a) - rank(b));
+}
+
+// Approximate tabletop units from the team's reference photo. Never send these
+// coordinates to the controller. Y runs toward the viewer, Z points up.
+export function projectBoxes(degrees) {
+  const yaw = degrees * Math.PI / 180;
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const depth = (x, y) => x * sin + y * cos;
+  const project = (x, y, z = 0) => [
+    500 + 83 * (x * cos - y * sin),
+    426 + 49 * depth(x, y) - 67 * z,
+  ];
+  const boxes = [
+    [-3.45, -1.8], [-1.3, -1.05], [1.05, -.35], [3.35, -1.1], [-1, 2.25],
+  ].map(([x, y], index) => {
+    const flat = index === 4;
+    const w = flat ? 1.04 : .63, h = flat ? 1.26 : 2.08;
+    const layer = (z) => [[-w,-.63],[w,-.63],[w,.63],[-w,.63]]
+      .map(([dx, dy]) => project(x + dx, y + dy, z));
+    return {
+      id: index + 1, flat, depth: depth(x, y),
+      base: layer(0), stripe: layer(.13), rim: layer(h - .22),
+      top: layer(h), center: project(x, y, h),
+    };
+  });
+  return { project, boxes: boxes.sort((a, b) => a.depth - b.depth) };
+}

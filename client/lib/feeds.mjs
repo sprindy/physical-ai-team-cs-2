@@ -175,7 +175,7 @@ export function createRobotFeed({
 }
 
 /**
- * Fetches frames for the cameras being watched, one request at a time. RUA
+ * Run two independent camera polls at most, shared by all viewers. RUA
  * allows four camera requests at once per robot and agents need them too.
  */
 export function createCameraHub({
@@ -187,7 +187,8 @@ export function createCameraHub({
   waitMs = FRAME_WAIT_MS,
 }) {
   const cameras = new Map();
-  let running = false;
+  let active = 0;
+  const queue = [];
   let lastId = 0;
 
   async function capture(camera) {
@@ -211,21 +212,21 @@ export function createCameraHub({
     for (const wake of camera.waiting) wake(result);
   }
 
-  async function run() {
-    running = true;
-    for (;;) {
-      const now = performance.now();
-      for (const camera of cameras.values())
-        if (camera.waiting.size === 0 && camera.wantedAt + lingerMs < now)
-          cameras.delete(camera.name);
-      if (cameras.size === 0) break;
-      const next = [...cameras.values()].reduce((first, camera) =>
-        camera.nextAt < first.nextAt ? camera : first,
-      );
-      if (next.nextAt > now) await sleep(next.nextAt - now);
-      else await capture(next);
+  async function poll(camera) {
+    // Transfer a free request slot directly to the next queued camera.
+    while (camera.waiting.size || performance.now() <= camera.wantedAt + lingerMs) {
+      if (active < 2) active++;
+      else await new Promise((resolve) => queue.push(resolve));
+      try {
+        if (!camera.waiting.size && performance.now() > camera.wantedAt + lingerMs) break;
+        await capture(camera);
+      } finally {
+        if (queue.length) queue.shift()();
+        else active--;
+      }
+      await sleep(Math.max(0, camera.nextAt - performance.now()));
     }
-    running = false;
+    cameras.delete(camera.name);
   }
 
   return {
@@ -237,7 +238,10 @@ export function createCameraHub({
         cameras.set(name, camera);
       }
       camera.wantedAt = performance.now();
-      if (!running) void run();
+      if (!camera.polling) {
+        camera.polling = true;
+        void poll(camera);
+      }
       if (camera.frame && camera.frame.id !== seenId)
         return { frame: camera.frame };
       return new Promise((resolve) => {
