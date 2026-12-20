@@ -369,6 +369,14 @@ function renderArm() {
   const arm = live.connected && !document.hidden && !live.telemetry?.error
     ? live.telemetry?.arms?.[0] : null;
   const pose = drawArmTracker($("arm-scene"), arm, age);
+  const visual = !pose && !document.hidden && tracking.cameraArm($("arm-scene"));
+  setText(document.querySelector(".arm-reference"), visual
+    ? "2D image estimate · No depth or robot coordinates" : "Gripper · mm from robot base");
+  if (visual) {
+    setText($("arm-state"), "Camera only");
+    setText($("arm-position"), "Forearm detected · No fresh telemetry");
+    return;
+  }
   setText($("arm-state"), pose ? "Live" : "Unavailable");
   setText($("arm-position"), pose ?? "Waiting for fresh arm data");
 }
