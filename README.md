@@ -202,3 +202,7 @@ off the motors. Confirm **disabled** with `rua state`, then run `rua disconnect`
 condition in the motion prompt with “Move only the centered box on A to
 DROP 1 if DROP 1 is empty. Leave B alone.” Repeat for B and DROP 2 after
 checking the first placement.
+
+## Two-camera LED box detection
+
+[Run the read-only detector](vision/README.md) on overhead and wrist snapshots to get annotated images and pixel coordinates.
