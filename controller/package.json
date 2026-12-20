@@ -8,13 +8,14 @@
   },
   "scripts": {
     "start": "node src/main.ts",
-    "live": "node src/main.ts --live --robot host5-robot17 --socket",
+    "live": "node src/main.ts --live --socket --api",
     "send": "node src/send.ts",
     "test": "node --test test/*.test.ts",
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "hebbian-rua": "0.3.0"
+    "hebbian-rua": "0.3.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

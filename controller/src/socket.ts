@@ -2,6 +2,7 @@ import { createConnection, createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { rm } from "node:fs/promises";
+import { isStop } from "./commands.ts";
 
 // Separate destinations keep a dry-run sender from ever reaching a live arm.
 export function address(live: boolean) {
@@ -9,21 +10,23 @@ export function address(live: boolean) {
 }
 
 // Send a phrase on its own, or with a time after which it must not run. Without
-// one, a phrase sent to a suspended controller would move the arm on wake-up.
+// one, a phrase sent to a suspended controller would move the arm on wake-up. A
+// stop is never too late.
 export type Request = string | { command: string; expires: number };
 export type Reply = { ok: true; result: unknown } | { ok: false; error: string };
 
-function readRequest(line: string): string {
+function readRequest(line: string) {
   const request: unknown = JSON.parse(line);
   const { command, expires } =
     typeof request === "object" && request !== null
       ? (request as { command?: unknown; expires?: unknown })
-      : { command: request, expires: Infinity };
+      : { command: request, expires: undefined };
   if (typeof command !== "string" || command.length > 256 || /[\n\r]/.test(command))
     throw new Error("Send one short phrase.");
+  if (isStop(command) || command === request) return { command };
   if (typeof expires !== "number") throw new Error("Expires must be a time in milliseconds.");
   if (Date.now() > expires) throw new Error("This arrived too late, so it was not run.");
-  return command;
+  return { command, expires };
 }
 
 // A crash leaves the socket file behind. That blocks the next start, and tells a
@@ -39,9 +42,13 @@ export async function removeAbandoned(path: string) {
   if (abandoned) await rm(path, { force: true });
 }
 
-export async function listen(path: string, execute: (text: string) => Promise<unknown>) {
+export async function listen(
+  path: string,
+  execute: (text: string, expires?: number) => Promise<unknown>,
+) {
   const peers = new Set<Socket>();
-  const server = createServer((socket) => {
+  // A client may close its side once it has asked, and still wait for the answer.
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
     peers.add(socket);
     socket.once("close", () => peers.delete(socket));
     socket.on("error", () => socket.destroy());
@@ -57,7 +64,8 @@ export async function listen(path: string, execute: (text: string) => Promise<un
       const reply = (value: Reply) => socket.end(JSON.stringify(value) + "\n");
       void (async () => {
         try {
-          reply({ ok: true, result: await execute(readRequest(line)) });
+          const { command, expires } = readRequest(line);
+          reply({ ok: true, result: await execute(command, expires) });
         } catch (error) {
           reply({ ok: false, error: String(error) });
         }
