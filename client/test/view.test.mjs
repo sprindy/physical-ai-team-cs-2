@@ -3,10 +3,12 @@ import { test } from "node:test";
 import { projectArm, projectJob } from "../lib/project.mjs";
 import {
   describeArm,
+  describeControl,
   describeJob,
   describeLink,
   drawOnMat,
   formatNumber,
+  phraseFor,
   placeInRange,
 } from "../public/view.js";
 import { createArm } from "./fake-robot.mjs";
@@ -17,7 +19,6 @@ const arm = (overrides) => ({
   sampleAgeMs: 20,
 });
 const status = (overrides) => ({
-  staleArms: [],
   controller: { phase: "online", reason: null },
   session: { state: "active", clients: ["ana@laptop"] },
   ...overrides,
@@ -29,12 +30,13 @@ test("each arm state gets its own headline", () => {
   assert.equal(titleOf({}), "Holding position");
   assert.equal(titleOf({ mode: "moving" }), "Moving");
   assert.equal(titleOf({ mode: "disabled" }), "Motors off");
-  assert.equal(titleOf({ mode: "faulted" }), "Faulted, motors off");
+  assert.equal(titleOf({ mode: "faulted" }), "Faulted");
   assert.equal(titleOf({ mode: "disconnected" }), "Arm not responding");
   assert.equal(titleOf({ active_trip: "Too close" }), "Motion blocked");
+  assert.equal(titleOf({ mode: "disabled", fault: "Hot" }), "Hardware fault");
   assert.equal(
     titleOf({
-      mode: "disabled",
+      mode: "disconnected",
       interlocks: [{ kind: "recovery_approval_required", motors: [] }],
     }),
     "Waiting for recovery approval",
@@ -51,9 +53,12 @@ test("a powered arm with nobody connected is a warning", () => {
 test("old feedback is flagged, but never hides a fault", () => {
   const old = { ...arm({}), sampleAgeMs: 4_000 };
   assert.equal(describeArm(old, status()).title, "No fresh feedback");
-  assert.equal(titleOf({}, { staleArms: ["left-arm"] }), "No fresh feedback");
   const fault = { ...arm({ mode: "faulted", fault: "Overload." }), sampleAgeMs: 4_000 };
-  assert.match(describeArm(fault, status()).detail, /^Overload\./);
+  // RUA reports lost feedback as a fault, when the motors may well be on.
+  assert.equal(
+    describeArm(fault, status()).detail,
+    "Overload. The motors may still be on. Inspect the arm before clearing the fault.",
+  );
 });
 
 test("page-wide problems come before arm states", () => {
@@ -87,8 +92,8 @@ test("the mat keeps forward to the right, left up and height up", () => {
     [0, 0, 0],
     [100, 50, 200],
   ]);
-  assert.deepEqual(above, [[200, 250], [300, 200]]);
-  assert.deepEqual(side, [[200, 1000], [300, 800]]);
+  assert.deepEqual(above, [[450, 450], [550, 400]]);
+  assert.deepEqual(side, [[450, 1450], [550, 1250]]);
 });
 
 test("jobs report their progress or why they stopped", () => {
@@ -99,6 +104,23 @@ test("jobs report their progress or why they stopped", () => {
     describeJob(run({ state: "stopped", failure: { step: 0, detail: "Blocked" } })),
     "Stopped, step 1 of 3. Blocked",
   );
+  const interactive = projectJob({ phase: { state: "running", step: 0 }, requested_steps: [] });
+  assert.equal(describeJob({ run: interactive }), "Running");
   assert.equal(describeJob({ run: null }), "None yet");
   assert.equal(describeJob(null), "Unknown");
+});
+
+test("the Commands tab says whether the real arm can move", () => {
+  const text = (control) => describeControl(control).text;
+  assert.match(text({ mode: "live", canSend: true }), /^Live\. .*real arm/);
+  assert.match(text({ mode: "dry", canSend: true }), /nothing moves/);
+  assert.match(text({ mode: "live", canSend: false }), /control link/);
+  assert.match(text({ mode: null, canSend: true }), /isn't running/);
+});
+
+test("a command is sent with its value and unit, or on its own", () => {
+  const lift = { name: "lift", input: { hint: "5\u201330 mm", min: 5, max: 30, unit: "mm" } };
+  assert.equal(phraseFor(lift, "20"), "lift 20 mm");
+  assert.equal(phraseFor(lift, ""), "lift");
+  assert.equal(phraseFor({ name: "open", input: null }, ""), "open");
 });

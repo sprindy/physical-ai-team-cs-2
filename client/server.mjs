@@ -1,21 +1,27 @@
 #!/usr/bin/env node
+import { randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createApp } from "./lib/app.mjs";
+import { createCommands } from "./lib/commands.mjs";
 import { createCameraHub, createRobotFeed } from "./lib/feeds.mjs";
 import { createApi, createCredentials, isLoopback, waitForRobot } from "./lib/upstream.mjs";
 
-const HELP = `Read-only web dashboard for a RUA robot. Anyone with the link can watch.
+const HELP = `Web dashboard for a RUA robot. Anyone with the link can watch.
+Only people with the control link can send commands.
 
 Usage: node server.mjs [options]
 
-  --robot <name>   Robot ID, alias or location (RUA_ROBOT). Default: your only robot
-  --api-url <url>  RUA API (RUA_API_URL). Default: https://api.hebbianrobotics.com
-  --port <number>  Port to listen on (PORT). Default: 8795
-  --host <address> Address to listen on (HOST). Default: 0.0.0.0, the whole network.
-                   Use 127.0.0.1 to keep it on this computer
-  --key <text>     Only let in people whose link has this key (VIEW_KEY)
-  --help           Show this help
+  --robot <name>         Robot ID, alias or location (RUA_ROBOT). Default: your only robot
+  --api-url <url>        RUA API (RUA_API_URL). Default: https://api.hebbianrobotics.com
+  --port <number>        Port to listen on (PORT). Default: 8795
+  --host <address>       Address to listen on (HOST). Default: 0.0.0.0, the whole network.
+                         Use 127.0.0.1 to keep it on this computer
+  --key <text>           Only let in people whose link has this key (VIEW_KEY)
+  --control-key <text>   Key for the control link (CONTROL_KEY). Default: a new one each start
+  --controller <folder>  Arm controller to send commands to. Default: ../controller
+  --help                 Show this help
 
 Signs in with RUA_API_TOKEN if set, otherwise with your saved rua CLI login.`;
 
@@ -30,6 +36,14 @@ async function main() {
       port: { type: "string", default: process.env.PORT || "8795" },
       host: { type: "string", default: process.env.HOST || "0.0.0.0" },
       key: { type: "string", default: process.env.VIEW_KEY },
+      "control-key": {
+        type: "string",
+        default: process.env.CONTROL_KEY || randomBytes(12).toString("base64url"),
+      },
+      controller: {
+        type: "string",
+        default: fileURLToPath(new URL("../controller", import.meta.url)),
+      },
       help: { type: "boolean", default: false },
     },
   });
@@ -43,9 +57,11 @@ async function main() {
   const feed = createRobotFeed({ api, robot });
   const cameras = createCameraHub({ api, root: feed.root });
   const { host, key } = values;
+  const controlKey = values["control-key"];
   const localOnly = isLoopback(host);
+  const commands = createCommands({ directory: values.controller });
 
-  const app = createApp({ feed, cameras, key, localOnly });
+  const app = createApp({ feed, cameras, commands, controlKey, key, localOnly });
   app.on("error", (error) => {
     console.error(
       error.code === "EADDRINUSE"
@@ -56,14 +72,28 @@ async function main() {
   });
   app.listen(Number(values.port), host, () => {
     const { port } = app.address();
-    const fragment = key ? `#key=${encodeURIComponent(key)}` : "";
+    const hosts = Object.values(networkInterfaces())
+      .flat()
+      .filter(({ family, internal }) => family === "IPv4" && !internal)
+      .map(({ address }) => address);
+    const link = (name, keys) => {
+      const fragment = new URLSearchParams(keys).toString();
+      return `http://${name}:${port}/${fragment && `#${fragment}`}`;
+    };
+    const view = key ? { key } : {};
+    const control = { ...view, control: controlKey };
     console.log(`Watching ${robot.alias ?? robot.location_name ?? robot.id}`);
-    console.log(`  This computer: http://localhost:${port}/${fragment}`);
-    if (localOnly) return;
-    for (const address of Object.values(networkInterfaces()).flat())
-      if (address.family === "IPv4" && !address.internal)
-        console.log(`  Share this:    http://${address.address}:${port}/${fragment}`);
-    if (!key) console.log("Anyone on this network can see the camera.");
+    console.log(`  Watch, this computer:   ${link("localhost", view)}`);
+    if (!localOnly)
+      for (const name of hosts)
+        console.log(`  Watch, share this:      ${link(name, view)}`);
+    console.log(`  Control, this computer: ${link("localhost", control)}`);
+    if (!localOnly)
+      for (const name of hosts)
+        console.log(`  Control, other devices: ${link(name, control)}`);
+    console.log("Control links can move the arm. Give them only to people you trust.");
+    if (!key && !localOnly)
+      console.log("Anyone on this network can watch, including the camera.");
   });
   for (const signal of ["SIGINT", "SIGTERM"])
     process.once(signal, () => process.exit(0));

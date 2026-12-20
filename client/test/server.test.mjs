@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
+import { connect } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createApp } from "../lib/app.mjs";
+import { createCommands } from "../lib/commands.mjs";
 import { createCameraHub, createRobotFeed } from "../lib/feeds.mjs";
 import {
   createApi,
@@ -34,7 +36,13 @@ async function startApp({ getToken = async () => null, ...options } = {}) {
     lingerMs: 50,
     waitMs: 300,
   });
-  app = createApp({ feed, cameras, ...options });
+  app = createApp({
+    feed,
+    cameras,
+    commands: createCommands({ directory: "/nowhere" }),
+    controlKey: "control",
+    ...options,
+  });
   await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${app.address().port}`;
 }
@@ -210,6 +218,47 @@ test("a dashboard with a key needs it for anything about the robot", async () =>
   }
   assert.equal((await fetch(`${origin}/api/access?key=secret`)).status, 204);
   await (await watch("/api/live?key=secret")).until("telemetry");
+});
+
+test("rejoining while a reading is in flight doesn't start a second poll", async () => {
+  await startApp();
+  robot.stateDelayMs = 60;
+  for (let visits = 0; visits < 5; visits++) {
+    const viewer = await watch();
+    await viewer.until("watching");
+    viewer.close();
+    await sleep(5);
+  }
+  await (await watch()).until("telemetry");
+  assert.equal(robot.mostStatesInFlight, 1);
+});
+
+test("cameras stay listed when RUA can't list them for a moment", async () => {
+  await startApp();
+  robot.record = { ...robot.record, cameras: null };
+  const viewer = await watch();
+  const { cameras } = await viewer.until("status");
+  assert.deepEqual(cameras, [{ name: CAMERA, available: true }]);
+});
+
+test("an unexpected answer is shown as unknown instead of crashing", async () => {
+  await startApp();
+  robot.session = { id: "s", clients: [] };
+  const viewer = await watch();
+  const status = await viewer.until("status");
+  assert.equal(status.session, null);
+  assert.equal(status.recording, "idle");
+});
+
+test("one connection can't pile up live streams", async () => {
+  await startApp();
+  const viewer = await watch();
+  const socket = connect(app.address().port, "127.0.0.1");
+  socket.on("error", () => {});
+  socket.write("GET /api/live HTTP/1.1\r\nHost: localhost\r\n\r\n".repeat(50));
+  await new Promise((resolve) => socket.once("close", resolve));
+  const counts = viewer.events.filter(({ event }) => event === "watching");
+  assert.ok(counts.every(({ data }) => data <= 2));
 });
 
 test("anyone can open it by any name unless it is limited to this computer", async () => {

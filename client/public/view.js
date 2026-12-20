@@ -7,11 +7,11 @@ export const humanize = (name) => {
 
 const STALE_AFTER_MS = 2_500;
 
-export function isStale(arm, status) {
+export function isStale(arm) {
   return (
+    arm.mode === "disconnected" || // RUA keeps re-sending the last reading.
     arm.sampleAgeMs === null ||
-    arm.sampleAgeMs > STALE_AFTER_MS ||
-    Boolean(status?.staleArms.includes(arm.id))
+    arm.sampleAgeMs > STALE_AFTER_MS
   );
 }
 
@@ -49,17 +49,13 @@ export function describeLink({ connected, refused, telemetry, status }) {
 
 /** One arm's state in a sentence someone can act on. */
 export function describeArm(arm, status) {
+  // RUA also reports lost feedback as a fault, so this can't promise the motors
+  // are off.
   if (arm.mode === "faulted")
     return {
       level: "bad",
-      title: "Faulted, motors off",
-      detail: `${arm.fault ?? "No reason given."} Inspect the arm before clearing the fault.`,
-    };
-  if (arm.mode === "disconnected")
-    return {
-      level: "bad",
-      title: "Arm not responding",
-      detail: "The motors stopped answering. Check the arm's power and USB cable.",
+      title: "Faulted",
+      detail: `${(arm.fault ?? "No reason given").replace(/\.$/, "")}. The motors may still be on. Inspect the arm before clearing the fault.`,
     };
   if (arm.recovery || arm.interlocks.includes("recovery_approval_required"))
     return {
@@ -67,12 +63,20 @@ export function describeArm(arm, status) {
       title: "Waiting for recovery approval",
       detail: `${arm.recovery ?? "The arm reconnected."} Support the arm, then approve recovery.`,
     };
-  if (isStale(arm, status))
+  if (arm.mode === "disconnected")
+    return {
+      level: "bad",
+      title: "Arm not responding",
+      detail: "The motors stopped answering. Check the arm's power and USB cable.",
+    };
+  if (isStale(arm))
     return {
       level: "warn",
       title: "No fresh feedback",
       detail: "The readings below may be out of date.",
     };
+  if (arm.fault)
+    return { level: "bad", title: "Hardware fault", detail: arm.fault };
   if (arm.trip)
     return { level: "warn", title: "Motion blocked", detail: arm.trip };
   if (arm.interlocks.length > 0)
@@ -136,9 +140,9 @@ export function formatNumber(value, digits = 1) {
   return (Number(text) === 0 ? (0).toFixed(digits) : text).replace("-", "\u2212");
 }
 
-// The mat shows millimetres: 700 wide, the view from above over the view from
-// the side, both sharing the forward axis. Each view is centred on the base.
-export const MAT = { width: 700, above: 500, side: 550, behind: 200, below: 50 };
+// The mat is drawn in millimetres: the view from above over the view from the
+// side, sharing the forward axis. Both fit an SO-101's full reach, about 440 mm.
+export const MAT = { width: 1000, above: 900, side: 600, behind: 450, below: 50 };
 
 export function drawOnMat(points) {
   const [baseX, baseY] = points[0].map((value) => Math.round(value / 50) * 50);
@@ -153,6 +157,32 @@ export function describeJob(job) {
   if (job === null) return "Unknown";
   if (!job.run) return "None yet";
   const { state, step, steps, detail } = job.run;
-  const place = step === null ? "" : `, step ${step + 1} of ${steps}`;
+  // Interactive jobs have no planned steps to count.
+  const place = step === null || steps === 0 ? "" : `, step ${step + 1} of ${steps}`;
   return `${humanize(state)}${place}${detail ? `. ${detail}` : ""}`;
+}
+
+/** Says what the Commands tab can do right now. `control` is null if unknown. */
+export function describeControl(control) {
+  if (!control)
+    return { level: "idle", text: "Looking for the arm's controller." };
+  if (!control.mode)
+    return {
+      level: "idle",
+      text: "The arm's controller isn't running. Start it with --socket on the computer running this dashboard.",
+    };
+  if (!control.canSend)
+    return {
+      level: "idle",
+      text: "You can watch. To send commands, open the control link printed where the dashboard was started.",
+    };
+  return control.mode === "live"
+    ? { level: "warn", text: "Live. These commands move the real arm, so keep people clear." }
+    : { level: "good", text: "Practice. Commands are checked, but nothing moves." };
+}
+
+/** Builds what to send for a command and its optional value. */
+export function phraseFor({ name, input }, value) {
+  if (!input || value === "") return name;
+  return [name, value, input.unit].filter(Boolean).join(" ");
 }

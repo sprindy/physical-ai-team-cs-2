@@ -22,12 +22,21 @@
     </header>
     <main>
       <div id="arms-status" role="status"></div>
-      <div id="stage">
-        <div id="cameras"></div>
-        <div id="mats"></div>
+      <div id="tabs" role="tablist" aria-label="Dashboard">
+        <button id="tab-readings" type="button" role="tab" aria-controls="readings">Readings</button>
+        <button id="tab-commands" type="button" role="tab" aria-controls="commands">Commands</button>
       </div>
-      <div id="joints"></div>
-      <div id="facts"></div>
+      <div id="layout">
+        <div id="stage">
+          <div id="cameras"></div>
+          <div id="mats"></div>
+        </div>
+        <div id="readings" role="tabpanel" aria-labelledby="tab-readings">
+          <div id="joints"></div>
+          <div id="facts"></div>
+        </div>
+        <div id="commands" role="tabpanel" aria-labelledby="tab-commands"></div>
+      </div>
     </main>
     <noscript>This dashboard needs JavaScript.</noscript>
   </body>

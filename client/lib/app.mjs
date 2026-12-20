@@ -1,53 +1,77 @@
-// The HTTP side: static files, one live event stream, and camera frames.
+// The HTTP side: static files, the live event stream, camera frames and commands.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { CommandError } from "./commands.mjs";
 import { isLoopback } from "./upstream.mjs";
 
 const FILES = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/commands.js": ["commands.js", "text/javascript; charset=utf-8"],
+  "/dom.js": ["dom.js", "text/javascript; charset=utf-8"],
   "/view.js": ["view.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
   "/icon.svg": ["icon.svg", "image/svg+xml"],
 };
 const PUBLIC = new URL("../public/", import.meta.url);
 const MAX_UNSENT_BYTES = 64 * 1024;
+const MAX_COMMAND_BYTES = 2 * 1024;
 
 const digest = (text) => createHash("sha256").update(text).digest();
+const sameKey = (given, wanted) => timingSafeEqual(digest(given), digest(wanted));
 
 /**
- * Open to anyone who can reach it, unless `key` is set. `localOnly` refuses
- * other host names, so a website can't read it through DNS rebinding.
+ * Anyone who can reach it can watch, unless `key` is set. Sending a command
+ * always needs `controlKey`, in a header other websites can't send. `localOnly`
+ * refuses other host names, so a website can't read it through DNS rebinding.
  */
-export function createApp({ feed, cameras, key = null, localOnly = false }) {
+export function createApp({
+  feed,
+  cameras,
+  commands,
+  controlKey,
+  key = null,
+  localOnly = false,
+}) {
+  const canSend = (request) =>
+    sameKey(request.headers["x-control-key"] ?? "", controlKey);
+
   function refusal(request, url) {
-    if (request.method !== "GET") return [405, "This dashboard is read-only."];
+    const sending = request.method === "POST" && url.pathname === "/api/commands";
+    if (request.method !== "GET" && !sending) return [405, "Not supported."];
     const host = request.headers.host?.replace(/:\d+$/, "");
     if (localOnly && !isLoopback(host))
       return [403, "Open this dashboard on localhost."];
     if (
       key &&
       url.pathname.startsWith("/api/") &&
-      !timingSafeEqual(digest(url.searchParams.get("key") ?? ""), digest(key))
+      !sameKey(url.searchParams.get("key") ?? "", key)
     )
       return [401, "This link is missing its access key."];
+    if (sending && !canSend(request))
+      return [403, "Sending commands needs the control link."];
     return null;
   }
 
   function sendLive(request, response) {
+    // Queued behind another request on its connection, it could never be sent.
+    if (!response.socket) return request.socket.destroy();
     response.writeHead(200, {
       "content-type": "text/event-stream",
       "cache-control": "no-store",
       "x-accel-buffering": "no",
     });
-    const unsubscribe = feed.subscribe((event, data) => {
+    const send = (event, data) => {
       // A slow viewer skips readings instead of falling behind.
       if (event === "telemetry" && response.writableLength > MAX_UNSENT_BYTES)
         return;
       response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const subscriptions = [feed.subscribe(send), commands.subscribe(send)];
+    response.on("close", () => {
+      for (const unsubscribe of subscriptions) unsubscribe();
     });
-    response.on("close", unsubscribe);
   }
 
   async function sendFrame(name, url, response) {
@@ -67,6 +91,34 @@ export function createApp({ feed, cameras, key = null, localOnly = false }) {
       "x-frame-id": result.frame.id,
     });
     response.end(result.frame.jpeg);
+  }
+
+  async function runCommand(request, response) {
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) {
+      body += chunk;
+      if (body.length > MAX_COMMAND_BYTES)
+        return sendText(response, 413, "That command is too long.");
+    }
+    // Someone who already gave up doesn't expect the arm to move now.
+    if (response.destroyed) return;
+    let entry;
+    try {
+      entry = commands.run(JSON.parse(body) ?? {});
+    } catch (error) {
+      if (error instanceof CommandError)
+        return sendText(response, 400, error.message);
+      throw error;
+    }
+    sendJson(response, 202, entry);
+  }
+
+  function sendJson(response, status, value) {
+    response.writeHead(status, {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+    });
+    response.end(JSON.stringify(value));
   }
 
   function sendText(response, status, text) {
@@ -98,6 +150,13 @@ export function createApp({ feed, cameras, key = null, localOnly = false }) {
     }
     if (url.pathname === "/api/access") return response.writeHead(204).end();
     if (url.pathname === "/api/live") return sendLive(request, response);
+    if (url.pathname === "/api/commands")
+      return request.method === "POST"
+        ? runCommand(request, response)
+        : sendJson(response, 200, {
+            ...(await commands.list()),
+            canSend: canSend(request),
+          });
     const camera = /^\/api\/cameras\/([^/]+)$/.exec(url.pathname)?.[1];
     if (camera) return sendFrame(decodeURIComponent(camera), url, response);
     return sendText(response, 404, "Not found.");

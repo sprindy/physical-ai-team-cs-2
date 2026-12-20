@@ -64,14 +64,51 @@ figcaption { color: var(--muted); margin-top: 0.35rem; overflow-wrap: anywhere; 
 
 .mat { border-radius: 4px; overflow: hidden; background: var(--mat); }
 .mat svg { display: block; width: 100%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.mat text { fill: #fff; font-size: 25px; }
-.grid { stroke: #fff; stroke-opacity: 0.14; stroke-width: 1.5; }
-.fold { stroke: var(--bench); stroke-width: 8; }
-.table { stroke: #fff; stroke-opacity: 0.75; stroke-width: 3; }
-.arm { stroke: var(--filament); stroke-width: 20; }
-.pivots { stroke: var(--mat); stroke-width: 9; }
-.tool { fill: #fff; stroke: var(--mat); stroke-width: 4; }
-.stale, .offline main > :not(#arms-status) { opacity: 0.45; }
+.mat text { fill: #fff; font-size: 36px; }
+.grid { stroke: #fff; stroke-opacity: 0.14; stroke-width: 2; }
+.fold { stroke: var(--bench); stroke-width: 12; }
+.table { stroke: #fff; stroke-opacity: 0.75; stroke-width: 4; }
+.arm { stroke: var(--filament); stroke-width: 28; }
+.pivots { stroke: var(--mat); stroke-width: 12; }
+.tool { fill: #fff; stroke: var(--mat); stroke-width: 6; }
+/* Old numbers stay readable: that's when people need the last ones. */
+.mat.stale, .offline .mat { opacity: 0.45; }
+.stale, .offline #readings { color: var(--muted); }
+
+#tabs { display: flex; gap: 1.5rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--line); }
+[role="tab"] { padding: 0.5rem 0; margin-bottom: -1px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+[role="tab"][aria-selected="true"] { color: var(--ink); border-color: currentColor; font-weight: 600; }
+
+/* Commands sit beside the camera, so whoever sends one sees what happens. */
+[data-tab="commands"] #layout { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: start; }
+[data-tab="commands"] #stage { display: block; order: 1; }
+[data-tab="commands"] #mats { display: none; }
+#commands { min-width: 0; }
+button, input { font: inherit; color: inherit; border-radius: 6px; }
+button { cursor: pointer; padding: 0.6rem 1.1rem; border: 0; background: var(--mat); color: #fff; font-weight: 600; }
+button:disabled, input:disabled { cursor: not-allowed; opacity: 0.5; }
+input { min-width: 0; padding: 0.55rem 0.7rem; border: 1px solid var(--muted); background: transparent; }
+:focus-visible { outline: 3px solid var(--filament); outline-offset: 2px; box-shadow: 0 0 0 2px var(--ink); }
+.mode { padding: 0.6rem 0.9rem; border-radius: 6px; border: 2px solid var(--level); }
+.mode[data-level="warn"] { background: var(--warn); color: var(--on-warn); font-weight: 600; }
+.stop { width: 100%; margin-top: 1rem; padding: 0.9rem; background: #b92b2b; font-size: 1.15rem; }
+.hint { margin-top: 0.35rem; font-size: 0.9rem; color: var(--muted); }
+.quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+.quick form { display: flex; flex-wrap: wrap; align-content: start; gap: 0.5rem; }
+.quick button { flex: 1 0 5rem; }
+.quick input { flex: 1 1 5rem; width: 5rem; }
+.quick .hint { flex-basis: 100%; margin-top: 0; }
+.sequence { margin-top: 1.5rem; }
+.sequence div { display: flex; gap: 0.5rem; margin-top: 0.3rem; }
+.sequence input { flex: 1; }
+.problem:not(:empty) { margin-top: 1rem; padding-left: 0.8rem; border-left: 4px solid var(--bad); }
+#commands h2 { margin-top: 2rem; }
+.activity { margin: 0; padding: 0; list-style: none; }
+.activity li { padding: 0.5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.activity div { display: flex; justify-content: space-between; gap: 1rem; }
+.activity p, .activity time { color: var(--muted); }
+.activity strong { font-weight: 600; }
+.activity [data-state="failed"] { border-left: 4px solid var(--bad); padding-left: 0.8rem; }
 
 section { margin-top: 2.25rem; }
 h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.5rem; overflow-wrap: anywhere; }
@@ -97,7 +134,9 @@ dt { color: var(--muted); }
 dd { text-align: right; overflow-wrap: anywhere; min-width: 0; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 46rem) {
-  #stage { grid-template-columns: 1fr; }
+  #stage, [data-tab="commands"] #layout { grid-template-columns: 1fr; }
+  [data-tab="commands"] #stage { order: 0; }
+  .stop { position: sticky; bottom: 0.75rem; z-index: 1; }
   thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   tbody tr { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0.6rem 0; }
   tbody th, .range { grid-column: 1 / -1; width: auto; padding: 0.15rem 0; }

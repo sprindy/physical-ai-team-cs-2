@@ -1,3 +1,5 @@
+import { createCommandPanel } from "./commands.js";
+import { api, controlKey, createList, el, setText } from "./dom.js";
 import {
   describeArm,
   describeJob,
@@ -10,59 +12,13 @@ import {
   placeInRange,
 } from "./view.js";
 
-const SVG = "http://www.w3.org/2000/svg";
 const QUIET_AFTER_MS = 8_000;
 const FROZEN_AFTER_MS = 4_000;
 
 const $ = (id) => document.getElementById(id);
-const key = new URLSearchParams(location.hash.slice(1)).get("key");
 const live = { connected: true, refused: false, telemetry: null, status: null };
 let source = null;
 let heardAt = 0;
-
-function el(tag, attributes = {}, ...children) {
-  const node = tag.startsWith("svg:")
-    ? document.createElementNS(SVG, tag.slice(4))
-    : document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes))
-    node.setAttribute(name, value);
-  node.append(...children);
-  return node;
-}
-
-// Writing only what changed keeps screen readers quiet and text selectable.
-function setText(node, text) {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function api(path, parameters = {}) {
-  const query = new URLSearchParams(parameters);
-  if (key) query.set("key", key);
-  return `/api/${path}?${query}`;
-}
-
-/** Keeps one view per item, creating and removing them as the list changes. */
-function createList(container, build) {
-  const views = new Map();
-  return (items, name) => {
-    const names = new Set(items.map(name));
-    for (const [existing, view] of views)
-      if (!names.has(existing)) {
-        view.remove?.();
-        view.node.remove();
-        views.delete(existing);
-      }
-    for (const item of items) {
-      let view = views.get(name(item));
-      if (!view) {
-        view = build(item);
-        views.set(name(item), view);
-        container.append(view.node);
-      }
-      view.update?.(item);
-    }
-  };
-}
 
 function createVerdict() {
   const use = el("svg:use", { href: "#idle" });
@@ -109,12 +65,12 @@ function createCamera({ name }) {
     });
     if (response.status === 204) return;
     if (!response.ok) throw new Error(await response.text());
-    const url = URL.createObjectURL(await response.blob());
+    const picture = await response.blob();
     seen = response.headers.get("x-frame-id");
-    image.src = url;
-    await image.decode();
     if (shownUrl) URL.revokeObjectURL(shownUrl);
-    shownUrl = url;
+    shownUrl = URL.createObjectURL(picture);
+    image.src = shownUrl;
+    await image.decode();
     shownAt = performance.now();
     problem = "";
   }
@@ -174,7 +130,7 @@ function createMat({ id }) {
       {
         arm: el("svg:polyline", { class: "arm" }),
         joints: el("svg:path", { class: "pivots" }),
-        tool: el("svg:circle", { class: "tool", r: 11 }),
+        tool: el("svg:circle", { class: "tool", r: 16 }),
       },
     ]),
   );
@@ -184,16 +140,16 @@ function createMat({ id }) {
     el("svg:path", { class: "grid", d: lines.join("") }),
     el("svg:path", { class: "fold", d: `M0 ${above}H${width}` }),
     el("svg:path", { class: "table", d: `M0 ${table}H${width}` }),
-    el("svg:text", { x: 18, y: 38 }, "From above"),
-    el("svg:text", { x: 18, y: above + 38 }, "From the side"),
-    el("svg:text", { x: width - 18, y: table + 36, "text-anchor": "end" }, "Squares are 50 mm"),
+    el("svg:text", { x: 26, y: 54 }, "From above"),
+    el("svg:text", { x: 26, y: above + 54 }, "From the side"),
+    el("svg:text", { x: width - 26, y: table + 38, "text-anchor": "end" }, "Squares are 50 mm"),
     ...Object.values(parts).flatMap(({ arm, joints, tool }) => [arm, joints, tool]),
   );
   const node = el("div", { class: "mat" }, svg);
   return {
     node,
     update(arm) {
-      node.classList.toggle("stale", isStale(arm, live.status));
+      node.classList.toggle("stale", isStale(arm));
       if (!arm.tool) return;
       for (const [view, points] of Object.entries(drawOnMat(arm.tool.points))) {
         const { arm: line, joints, tool } = parts[view];
@@ -207,11 +163,18 @@ function createMat({ id }) {
   };
 }
 
+const COLUMNS = {
+  angle: "Angle (°)",
+  target: "Target (°)",
+  speed: "Speed (°/s)",
+  effort: "Effort",
+};
+
 function createJointRow(name) {
   const cells = Object.fromEntries(
-    ["angle", "target", "speed", "effort"].map((field) => [
+    Object.entries(COLUMNS).map(([field, label]) => [
       field,
-      el("td", { class: "number", "data-label": humanize(field) }),
+      el("td", { class: "number", "data-label": label }),
     ]),
   );
   const marker = el("i", { class: "marker" });
@@ -252,10 +215,7 @@ function createJoints(first) {
   const headings = [
     ["Joint"],
     ["Position in its range", "range"],
-    ["Angle (°)", "number"],
-    ["Target (°)", "number"],
-    ["Speed (°/s)", "number"],
-    ["Effort", "number"],
+    ...Object.values(COLUMNS).map((label) => [label, "number"]),
   ];
   const title = el("h2", {}, "Joints");
   const node = el(
@@ -274,7 +234,7 @@ function createJoints(first) {
     node,
     update(arm) {
       setText(title, live.telemetry.arms.length > 1 ? `Joints of ${arm.id}` : "Joints");
-      node.classList.toggle("stale", isStale(arm, live.status));
+      node.classList.toggle("stale", isStale(arm));
       const ranges = live.status?.ranges[arm.id] ?? {};
       arm.joints.forEach((joint, index) => rows[index].update(joint, ranges[joint.name]));
     },
@@ -360,6 +320,7 @@ const showCameras = createList($("cameras"), createCamera);
 const showMats = createList($("mats"), createMat);
 const showJoints = createList($("joints"), createJoints);
 const showFacts = createList($("facts"), createFacts);
+const commandPanel = createCommandPanel($("commands"));
 
 function render() {
   const { telemetry, status } = live;
@@ -400,6 +361,7 @@ function connect() {
     });
   on("telemetry", (data) => (live.telemetry = data));
   on("status", (data) => (live.status = data));
+  on("activity", commandPanel.setActivity);
   on("watching", (count) =>
     setText(
       $("watching"),
@@ -411,8 +373,14 @@ function connect() {
 async function checkConnection() {
   if (document.hidden || !source) return;
   if (performance.now() - heardAt < QUIET_AFTER_MS) return;
+  // Say so before checking why: the check can hang on a dead network. Moving
+  // heardAt keeps the next check from starting while this one runs.
   live.connected = false;
-  const access = await fetch(api("access")).catch(() => null);
+  heardAt = performance.now();
+  render();
+  const access = await fetch(api("access"), {
+    signal: AbortSignal.timeout(4_000),
+  }).catch(() => null);
   live.refused = access?.status === 401;
   render();
   if (!document.hidden) connect();
@@ -420,10 +388,37 @@ async function checkConnection() {
 
 // Hidden tabs stop listening, so a forgotten tab costs the robot nothing.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) return connect();
-  source?.close();
-  source = null;
+  if (document.hidden) {
+    source?.close();
+    source = null;
+    return;
+  }
+  live.telemetry = null; // Whatever was on screen is old by now.
+  render();
+  connect();
 });
+
+const tabs = [...document.querySelectorAll("[role=tab]")];
+function openTab(chosen) {
+  for (const tab of tabs) {
+    const open = tab === chosen;
+    tab.setAttribute("aria-selected", open);
+    tab.tabIndex = open ? 0 : -1;
+    $(tab.getAttribute("aria-controls")).hidden = !open;
+  }
+  document.body.dataset.tab = chosen.getAttribute("aria-controls");
+  commandPanel.setVisible(chosen === $("tab-commands"));
+}
+for (const tab of tabs) {
+  tab.addEventListener("click", () => openTab(tab));
+  tab.addEventListener("keydown", ({ key }) => {
+    if (key !== "ArrowLeft" && key !== "ArrowRight") return;
+    const other = tabs.find((candidate) => candidate !== tab);
+    openTab(other);
+    other.focus();
+  });
+}
+openTab(controlKey ? $("tab-commands") : $("tab-readings"));
 addEventListener("hashchange", () => location.reload());
 setInterval(checkConnection, 1_000);
 if (!document.hidden) connect();

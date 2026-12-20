@@ -1,5 +1,5 @@
-// Talks to the RUA API. This module only ever sends GET requests, so nothing
-// in the client can move the robot or join its session.
+// Talks to the RUA API. This module only ever sends GET requests. Anything that
+// moves the arm goes through the controller instead, in commands.mjs.
 import { execFile } from "node:child_process";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -33,11 +33,15 @@ async function readCliToken(apiUrl) {
       { timeout: 20_000 },
     ));
   } catch (error) {
+    if (error.code === "ENOENT")
+      throw new UpstreamError(
+        401,
+        "The rua CLI isn't installed. Install it, or set RUA_API_TOKEN.",
+      );
+    // The CLI also fails without a network, so this one is worth retrying.
     throw new UpstreamError(
-      401,
-      error.code === "ENOENT"
-        ? "The rua CLI isn't installed. Install it, or set RUA_API_TOKEN."
-        : "The rua CLI didn't return a token. Run: rua auth login",
+      0,
+      "Couldn't sign in to RUA. Check the network, or run: rua auth login",
     );
   }
   const { access_token: token, expires_at: expiresAt } = JSON.parse(stdout);
@@ -150,7 +154,16 @@ export function createApi({ apiUrl, getToken }) {
     return response;
   }
 
-  return { get, json: async (path) => (await get(path)).json() };
+  async function json(path) {
+    const response = await get(path);
+    try {
+      return await response.json();
+    } catch {
+      throw new UpstreamError(0, "RUA's answer was cut off.");
+    }
+  }
+
+  return { get, json };
 }
 
 /** Picks a robot by ID, alias or location, or the only one available. */

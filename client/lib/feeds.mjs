@@ -20,19 +20,25 @@ const FRAME_WAIT_MS = 5_000;
 
 /** Runs `step` at a steady pace, never overlapping itself. */
 function createLoop(step, intervalMs) {
-  let run = 0;
+  let wanted = false;
+  let busy = false;
   let timer;
-  async function tick(current) {
+  async function tick() {
+    if (busy) return; // Restarted mid-step: the running step carries on the loop.
+    busy = true;
     const started = performance.now();
     await step();
-    if (current !== run) return;
+    busy = false;
     const rest = intervalMs - (performance.now() - started);
-    timer = setTimeout(tick, Math.max(0, rest), current);
+    if (wanted) timer = setTimeout(tick, Math.max(0, rest));
   }
   return {
-    start: () => void tick(++run),
+    start() {
+      wanted = true;
+      void tick();
+    },
     stop() {
-      run++;
+      wanted = false;
       clearTimeout(timer);
     },
   };
@@ -104,7 +110,7 @@ export function createRobotFeed({
   async function pollStatus() {
     // A part that can't be read is null, so the page can say it's unknown.
     const read = (path, project) =>
-      api.json(root + path).then(project, () => null);
+      api.json(root + path).then(project).catch(() => null);
     const [latest, controller, session, recording, job] = await Promise.all([
       read("", (value) => value),
       read("/controller", ({ phase, reason }) => ({
@@ -116,14 +122,13 @@ export function createRobotFeed({
       read("/job-runs/latest", (run) => ({ run: projectJob(run) })),
       loadRanges(record.arms),
     ]);
-    record = latest ?? record;
+    // RUA sends null cameras when it couldn't list them, not when there are none.
+    if (latest)
+      record = { ...latest, cameras: latest.cameras ?? record.cameras };
     status = {
       name: record.alias ?? record.location_name ?? record.id,
       readiness: latest?.readiness ?? null,
       reserved: latest?.reservation === "reserved",
-      staleArms: (latest?.arms ?? [])
-        .filter((arm) => !arm.feedback_fresh)
-        .map((arm) => arm.role),
       cameras: (record.cameras ?? []).map(({ name, available }) => ({
         name,
         available,

@@ -47,6 +47,10 @@ export async function startFakeRobot() {
     cameraInFlight: 0,
     mostCamerasInFlight: 0,
     arm: createArm(),
+    stateDelayMs: 0,
+    statesInFlight: 0,
+    mostStatesInFlight: 0,
+    session: null, // replaces the normal answer
     freezeArm: false,
     freezeCamera: false,
     failing: new Map(), // path suffix -> [status, detail]
@@ -85,6 +89,13 @@ export async function startFakeRobot() {
     if (path === "/v1/robots") return json([robot.record]);
     if (path === "") return json(robot.record);
     if (path === "/state") {
+      robot.statesInFlight++;
+      robot.mostStatesInFlight = Math.max(
+        robot.mostStatesInFlight,
+        robot.statesInFlight,
+      );
+      await new Promise((resolve) => setTimeout(resolve, robot.stateDelayMs));
+      robot.statesInFlight--;
       if (!robot.freezeArm) robot.arm.sampled_unix_nano = String(++tick);
       return json({
         robot: "so101",
@@ -99,7 +110,7 @@ export async function startFakeRobot() {
     if (path === "/recording/status") return json({ state: "idle" });
     if (path === "/job-runs/latest") return json(null);
     if (path === "/session")
-      return json({
+      return json(robot.session ?? {
         id: "s",
         started_unix_nano: "1797737879475289350",
         phase: { state: "active" },
