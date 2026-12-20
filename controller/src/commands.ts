@@ -4,28 +4,82 @@ export const templates = ["open", "close", "lift", "wave"] as const;
 export type Action = { kind: "open" | "close" | "wave" } | { kind: "lift"; mm: number };
 export const maxActions = 6;
 
+export type Command = {
+  name: string;
+  description: string;
+  /** A number sent after the name, as in "lift 20 mm". */
+  input?: { min: number; max: number; default: number; unit: string };
+  pattern: RegExp;
+  actions: (match: RegExpExecArray) => Action[];
+};
+
+const claw = "(?: (?:the )?(?:claw|gripper|jaws))?";
+const lift = { min: 5, max: 30, default: 30, unit: "mm" };
+
+// The one place to add a command. Parsing, help and the dashboard's buttons all
+// come from this list. A new kind of movement also needs a case in motion.ts.
+export const commands: Command[] = [
+  {
+    name: "open",
+    description: "Opens the claw fully.",
+    pattern: new RegExp(`^open${claw}$`),
+    actions: () => [{ kind: "open" }],
+  },
+  {
+    name: "close",
+    description: "Closes the claw fully.",
+    pattern: new RegExp(`^close${claw}$`),
+    actions: () => [{ kind: "close" }],
+  },
+  {
+    name: "cycle",
+    description: "Closes the claw, then opens it.",
+    pattern: new RegExp(`^cycle${claw}$`),
+    actions: () => [{ kind: "close" }, { kind: "open" }],
+  },
+  {
+    name: "lift",
+    description: "Goes straight up, then back down.",
+    input: lift,
+    pattern:
+      /^(?:lift|raise|move up|up|vertical|straight vertical line)(?: (?:the )?(?:arm|gripper))?(?: (?:by )?(\d{1,2}(?:\.\d)?)\s*(mm|cm))?$/,
+    actions: ([, distance, unit]) => {
+      const mm = distance ? Number(distance) * (unit === "cm" ? 10 : 1) : lift.default;
+      if (!Number.isInteger(mm) || mm < lift.min || mm > lift.max)
+        throw new Error("Lift must be 5 to 30 whole millimetres.");
+      return [{ kind: "lift", mm }];
+    },
+  },
+  {
+    name: "wave",
+    description: "Rolls the wrist 8° each way, then returns.",
+    pattern: /^wave(?: (?:the )?(?:wrist|arm|hello))?$/,
+    actions: () => [{ kind: "wave" }],
+  },
+];
+
+export const example = "close and open the claw, then lift 2 cm";
+
+/** The commands as data, for programs such as the dashboard. */
+export function listCommands() {
+  return commands.map(({ name, description, input }) => ({
+    name,
+    description,
+    input: input ?? null,
+  }));
+}
+
 export function describe(actions: Action[]): string {
   return actions.map((a) => (a.kind === "lift" ? "lift " + a.mm + " mm" : a.kind)).join(" then ");
 }
 
 function parsePart(part: string): Action[] {
-  const claw = /^(open|close|cycle)(?: (?:the )?(?:claw|gripper|jaws))?$/.exec(part);
-  if (claw) {
-    if (claw[1] === "cycle") return [{ kind: "close" }, { kind: "open" }];
-    return [{ kind: claw[1] === "open" ? "open" : "close" }];
+  for (const command of commands) {
+    const match = command.pattern.exec(part);
+    if (match) return command.actions(match);
   }
-  if (/^wave(?: (?:the )?(?:wrist|arm|hello))?$/.test(part)) return [{ kind: "wave" }];
-  const lift =
-    /^(?:lift|raise|move up|up|vertical|straight vertical line)(?: (?:the )?(?:arm|gripper))?(?: (?:by )?(\d{1,2}(?:\.\d)?)\s*(mm|cm))?$/.exec(
-      part,
-    );
-  if (lift) {
-    const mm = lift[1] ? Number(lift[1]) * (lift[2] === "cm" ? 10 : 1) : 30;
-    if (!Number.isInteger(mm) || mm < 5 || mm > 30)
-      throw new Error("Lift must be 5 to 30 whole millimetres.");
-    return [{ kind: "lift", mm }];
-  }
-  throw new Error('Unknown action "' + part + '". Try open, close, cycle, lift 2 cm or wave.');
+  const names = commands.map((c) => c.name).join(", ");
+  throw new Error('Unknown action "' + part + '". Try one of these: ' + names + ".");
 }
 
 export function parseCommands(input: string): Action[] {

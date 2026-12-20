@@ -21,6 +21,7 @@ Plain `npm start` opens an interactive dry run. It prints the proposed RUA job u
 | `lift`, `lift 15 mm`, `lift 2 cm` | Go up and back. Default 30 mm, range 5–30 whole mm. |
 | `wave` | Roll the wrist by +8°, then −8° relative to the starting angle, then return. |
 | `status` | Show the selected arm, feedback age, motor state, pose and opening in live mode. |
+| `commands` | List the commands as data, for programs such as the dashboard. |
 | `stop` or Ctrl+C | Interrupt pending work and request a stop. Motors can keep holding. |
 
 Combine up to six actions with commas, `then` or `and`. An unrecognized clause rejects the phrase. For tasks that depend on contact, issue one action, verify the outcome and then choose the next. A closed claw alone cannot establish a secure grasp.
@@ -32,10 +33,10 @@ Use the [RUA CLI sign-in](https://github.com/Hebbian-Robotics/rua/blob/main/docs
 ```sh
 rua auth status
 rua arms robots
-npm start -- --live --robot host5-robot17
+npm run live
 ```
 
-Replace `host5-robot17` with the current robot ID, alias or location. For a robot with several arms, pass `--arm ROLE` or the arm's asset name. The controller resolves that name to the role used in jobs. It refuses ambiguous selections.
+This selects `host5-robot17` and accepts commands from the [dashboard](../client) and [other local programs](#send-commands-from-codex-or-another-terminal). Add options after `--`, as in `npm run live -- --speed 0.5`. For another robot, add `--robot` with its ID, alias or location. For a robot with several arms, pass `--arm ROLE` or the arm's asset name. The controller resolves that name to the role used in jobs. It refuses ambiguous selections.
 
 1. Check the displayed robot, role and live state before powering up. Verify calibration and physical clearance, including the elbow, wrist, cables, jaws and return path. Start supported at rest. Supervise beside the physical power cutoff with everyone clear. The controller has no camera-based obstacle detection.
 2. In the **operator terminal**, enter `enable`. This starts a recorded session and enables torque to hold the current pose. Another active session blocks startup. Keep the terminal open.
@@ -56,7 +57,7 @@ node src/send.ts "close then open"
 node src/send.ts "lift 1 cm"
 ```
 
-For supervised hardware, start the operator terminal with `npm start -- --live --robot host5-robot17 --socket`. Follow the same checks and type `enable` there. A local agent can then use the following commands. **The cycle command moves the physical jaws.**
+For supervised hardware, start the operator terminal with `npm run live`. Follow the same checks and type `enable` there. A local agent can then use the following commands. **The cycle command moves the physical jaws.**
 
 ```sh
 node src/send.ts --live status
@@ -65,6 +66,38 @@ node src/send.ts --live stop
 ```
 
 The sender prints JSON and exits nonzero on error. Power, resume and shutdown stay in the operator terminal. A lost reply means the outcome is uncertain. Inspect the job and feedback before sending any further motion.
+
+## Add a command
+
+Add an entry to `commands` in [`src/commands.ts`](src/commands.ts) with its name,
+description, the phrases it accepts and the actions it runs. Give it an `input`
+range if it takes a number. Help and the [dashboard](../client) buttons follow from
+that entry after a restart. A new kind of movement also needs a case in
+[`src/motion.ts`](src/motion.ts). `npm test` checks that every listed command works.
+
+## Use the socket from a program
+
+Connect to `.rua-live.sock` or `.rua-dry.sock`, send one line of JSON and read one
+line back. A request is a phrase, or a phrase with a deadline in Unix milliseconds
+after which it must not run.
+
+```json
+"commands"
+{"command": "lift 20 mm", "expires": 1797740000000}
+```
+
+Replies are `{"ok": true, "result": …}` or `{"ok": false, "error": "…"}`. `commands`
+returns the available commands and a `state`.
+
+| State | Meaning |
+| --- | --- |
+| `ready` | Commands run |
+| `busy` | A command or stop is in progress |
+| `paused` | Stopped. Type `resume` in the operator terminal |
+| `off` | Type `enable` in the operator terminal |
+
+A socket file that refuses connections means the controller crashed and the arm may
+still be powered. Check the arm. Starting a controller with `--socket` removes it.
 
 ## Language and speed
 

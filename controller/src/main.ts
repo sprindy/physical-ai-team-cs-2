@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { openLive } from "./cloud.ts";
 import { Controller, help } from "./controller.ts";
 import { speedLimits } from "./motion.ts";
-import { address, listen } from "./socket.ts";
+import { address, listen, removeAbandoned } from "./socket.ts";
 
 function print(result: unknown) {
   console.log(typeof result === "string" ? result : JSON.stringify(result, null, 2));
@@ -47,7 +47,10 @@ node src/main.ts --live --robot ID_OR_ALIAS [--arm ROLE] [--socket] [--speed 1]
   let stopSharing: (() => void) | undefined;
   try {
     if (values.socket) {
+      await removeAbandoned(address(!live));
       stopSharing = await listen(address(Boolean(live)), async (command) => {
+        // Dashboards ask for this every few seconds. Keep it out of the terminal.
+        if (command === "commands") return control.command(command, true);
         console.log("[local client]", JSON.stringify(command));
         const result = await control.command(command, true);
         print(result);

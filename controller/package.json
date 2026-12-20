@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node src/main.ts",
+    "live": "node src/main.ts --live --robot host5-robot17 --socket",
     "send": "node src/send.ts",
     "test": "node --test test/*.test.ts",
     "check": "tsc --noEmit"

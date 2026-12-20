@@ -171,18 +171,38 @@ export function describeControl(control) {
       level: "idle",
       text: "The arm's controller isn't running. Start it with --socket on the computer running this dashboard.",
     };
+  if (control.state === "silent")
+    return control.mode === "live"
+      ? {
+          level: "bad",
+          text: "The live controller isn't answering. Check the arm, and use the power cutoff if it's moving. Then restart the controller.",
+        }
+      : { level: "idle", text: "The practice controller isn't answering. Restart it." };
   if (!control.canSend)
     return {
       level: "idle",
       text: "You can watch. To send commands, open the control link printed where the dashboard was started.",
     };
-  return control.mode === "live"
-    ? { level: "warn", text: "Live. These commands move the real arm, so keep people clear." }
-    : { level: "good", text: "Practice. Commands are checked, but nothing moves." };
+  if (control.mode === "dry")
+    return { level: "good", text: "Practice. Commands are checked, but nothing moves." };
+  switch (control.state) {
+    case "off":
+      return {
+        level: "idle",
+        text: "Live, but the arm isn't enabled. Type enable in the controller's terminal while someone supervises the arm.",
+      };
+    case "paused":
+      return {
+        level: "warn",
+        text: "Paused. Check the arm, then type resume in the controller's terminal.",
+      };
+    case "busy":
+      return { level: "warn", text: "Live. The arm is busy, so wait or use Stop." };
+    default:
+      return { level: "warn", text: "Live. These commands move the real arm, so keep people clear." };
+  }
 }
 
-/** Builds what to send for a command and its optional value. */
-export function phraseFor({ name, input }, value) {
-  if (!input || value === "") return name;
-  return [name, value, input.unit].filter(Boolean).join(" ");
-}
+/** Builds what to send for a command, with its value if it takes one. */
+export const phraseFor = ({ name, input }, value) =>
+  input ? `${name} ${value} ${input.unit}` : name;

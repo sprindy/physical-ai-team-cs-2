@@ -1,4 +1,11 @@
-import { parseCommands, describe, suggest } from "./commands.ts";
+import {
+  commands,
+  describe,
+  example,
+  listCommands,
+  parseCommands,
+  suggest,
+} from "./commands.ts";
 import { plan, type Limits, type Pose } from "./motion.ts";
 import type { LiveArm } from "./live.ts";
 
@@ -8,12 +15,15 @@ const demo: Pose = {
   tool: { position: [0.165, 0, 0.298], quaternion: [0, 0, 0, 1] },
 };
 
-export const help = `Motion      open | close | cycle | lift [5–30 mm] | wave
-Sequence    close and open the claw, then lift 2 cm
-Control     status | stop (Ctrl+C) | help | quit
+const usage = ({ name, input }: (typeof commands)[number]) =>
+  input ? `${name} [${input.min}–${input.max} ${input.unit}]` : name;
+
+export const help = `Motion      ${commands.map(usage).join(" | ")}
+Sequence    ${example}
+Control     status | commands | stop (Ctrl+C) | help | quit
 Terminal    enable | resume | park | release supported
 Language    ask <request> with --model <local Ollama model>
-Lift goes up and back. Wave rolls the wrist ±8° and returns.
+${commands.map((c) => `${c.name.padEnd(12)}${c.description}`).join("\n")}
 Park opens the claw, returns home and restores the opening before power-off.
 Only use release supported when the arm is physically supported.`;
 
@@ -38,6 +48,9 @@ export class Controller {
       return live ? live.stop() : "Dry run. Stopped.";
     }
     if (text === "help") return help;
+    // What a dashboard needs to offer these commands, and whether they'd run now.
+    if (text === "commands")
+      return { state: live?.state ?? "ready", commands: listCommands(), example };
     if (!remote) {
       if (text.startsWith("ask ")) {
         if (!this.model) throw new Error("Start with --model NAME to use local Ollama.");

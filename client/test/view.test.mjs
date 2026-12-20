@@ -112,15 +112,18 @@ test("jobs report their progress or why they stopped", () => {
 
 test("the Commands tab says whether the real arm can move", () => {
   const text = (control) => describeControl(control).text;
-  assert.match(text({ mode: "live", canSend: true }), /^Live\. .*real arm/);
-  assert.match(text({ mode: "dry", canSend: true }), /nothing moves/);
+  const live = (state) => text({ mode: "live", state, canSend: true });
+  assert.match(live("ready"), /^Live\. .*real arm/);
+  assert.match(live("off"), /isn't enabled/);
+  assert.match(live("paused"), /type resume/);
+  assert.match(live("silent"), /power cutoff/);
+  assert.match(text({ mode: "dry", state: "ready", canSend: true }), /nothing moves/);
   assert.match(text({ mode: "live", canSend: false }), /control link/);
   assert.match(text({ mode: null, canSend: true }), /isn't running/);
 });
 
 test("a command is sent with its value and unit, or on its own", () => {
-  const lift = { name: "lift", input: { hint: "5\u201330 mm", min: 5, max: 30, unit: "mm" } };
+  const lift = { name: "lift", input: { min: 5, max: 30, default: 30, unit: "mm" } };
   assert.equal(phraseFor(lift, "20"), "lift 20 mm");
-  assert.equal(phraseFor(lift, ""), "lift");
   assert.equal(phraseFor({ name: "open", input: null }, ""), "open");
 });

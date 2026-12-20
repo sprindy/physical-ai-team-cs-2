@@ -195,6 +195,7 @@ test("enable once, reuse one session for two requests, park, then release only t
   const { c, jobs, history } = fixture();
   await assert.rejects(c.command("enable", true));
   await assert.rejects(c.command("open"), /Enable/);
+  assert.equal(((await c.command("commands", true)) as { state: string }).state, "off");
   await c.command("enable");
   await c.command("close and open the claw", true);
   await c.command("lift", true);
@@ -293,12 +294,15 @@ test("stop cancels an active job, prevents queued work and requires local resume
   const running = assert.rejects(f.c.command("wave"), /Stopped by operator/);
   await started.promise;
   await assert.rejects(f.c.command("open"), /Busy/);
+  assert.equal(f.arm.state, "busy");
   await f.c.command("stop", true);
   await running;
+  assert.equal(f.arm.state, "paused");
   await assert.rejects(f.c.command("close"), /resume/);
   await assert.rejects(f.c.command("resume", true));
   await f.c.command("resume");
   assert.equal(f.arm.paused, false);
+  assert.equal(f.arm.state, "ready");
   assert.deepEqual(f.history, ["connect", "enable", "submit", "cancel", "stop"]);
 });
 

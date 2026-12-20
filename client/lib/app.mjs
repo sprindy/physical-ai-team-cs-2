@@ -2,7 +2,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { CommandError } from "./commands.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { CommandError, isStop } from "./commands.mjs";
 import { isLoopback } from "./upstream.mjs";
 
 const FILES = {
@@ -100,11 +101,16 @@ export function createApp({
       if (body.length > MAX_COMMAND_BYTES)
         return sendText(response, 413, "That command is too long.");
     }
-    // Someone who already gave up doesn't expect the arm to move now.
-    if (response.destroyed) return;
+    const wanted = JSON.parse(body) ?? {};
+    // Someone who gave up doesn't expect the arm to move now. After this computer
+    // was frozen, Node sees that they left a moment later than what they sent.
+    if (!isStop(wanted.command)) {
+      await sleep(20);
+      if (response.destroyed) return;
+    }
     let entry;
     try {
-      entry = commands.run(JSON.parse(body) ?? {});
+      entry = commands.run(wanted);
     } catch (error) {
       if (error instanceof CommandError)
         return sendText(response, 400, error.message);
@@ -156,6 +162,7 @@ export function createApp({
         : sendJson(response, 200, {
             ...(await commands.list()),
             canSend: canSend(request),
+            now: Date.now(),
           });
     const camera = /^\/api\/cameras\/([^/]+)$/.exec(url.pathname)?.[1];
     if (camera) return sendFrame(decodeURIComponent(camera), url, response);
