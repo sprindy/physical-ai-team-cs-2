@@ -52,6 +52,12 @@
               <button id="reset-scene" type="button">Reset</button>
             </div>
           </figure>
+          <figure id="arm-track">
+            <canvas id="arm-scene" class="screen" width="800" height="600" aria-label="Live arm pose relative to robot base"></canvas>
+            <figcaption><strong>Arm tracking</strong><span id="arm-state">Waiting</span></figcaption>
+            <p id="arm-position">Waiting for feedback</p>
+            <p class="arm-reference">Gripper · mm from robot base</p>
+          </figure>
           <section id="cameras" aria-label="Wrist and other cameras"></section>
           <div id="mats"></div>
         </div>

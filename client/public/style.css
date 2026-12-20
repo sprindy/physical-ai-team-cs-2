@@ -52,7 +52,7 @@ symbol .ring { fill: none; stroke: var(--level); stroke-width: 3; }
 [data-level="idle"] { --level: var(--muted); }
 
 /* Phone and reference above wrist and telemetry. */
-#stage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+#stage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 #cameras, #mats { display: grid; gap: 1rem; }
 .screen { position: relative; aspect-ratio: 4 / 3; background: #0c1411; border-radius: 4px; overflow: hidden; }
 .screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -180,4 +180,14 @@ figcaption { justify-content: space-between; flex-wrap: wrap; }
 @media (max-width: 42rem) {
   .robot-summary { grid-template-columns: 1fr; }
   #operators { padding-left: .8rem; }
+}
+
+#arm-scene { display: block; width: 100%; height: auto; }
+#arm-position { font-variant-numeric: tabular-nums; font-weight: 600; margin-top: .45rem; }
+.arm-reference { font-size: .85rem; color: var(--muted); }
+@media (min-width: 46.01rem) {
+  [data-tab="commands"] #layout { grid-template-columns: minmax(0, 1fr); }
+  [data-tab="commands"] #stage { order: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  [data-tab="commands"] #cameras { grid-row: auto; }
+  #mats { grid-column: 2 / -1; }
 }
