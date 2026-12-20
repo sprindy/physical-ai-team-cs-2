@@ -188,6 +188,15 @@ are refused, because the dashboard stops waiting after 135.
 A socket file that refuses connections means the controller crashed and the arm may
 still be powered. Check the arm. Starting a controller with `--socket` removes it.
 
+## Faster arm moves
+
+Preview a faster wrist turn offline with `npm start -- --fast "turn wrist_roll 10 deg"`.
+For supervised operation after hardware validation, use `npm run live -- --fast`.
+The preset raises the arm cap from 8 to 12°/s and keeps the claw at 30°/s.
+The existing motion profile scales acceleration and jerk to 36°/s² and 150°/s³.
+Use either `--fast` or `--speed`. Explicit API speeds still override the preset,
+and parking still uses RUA's own speed. Starting the controller does not enable torque.
+
 ## Language and speed
 
 For free-form descriptions, optionally start with `--model NAME` for an installed local [Ollama model](https://docs.ollama.com/capabilities/structured-outputs). Type `ask pinch the claw and let go`. Only that prompt and the action vocabulary go to the local model. Its response is a suggestion. Review and type the suggested command to execute it. Direct phrases, the socket and the API work without Ollama.
