@@ -1,0 +1,109 @@
+/* A workbench: cool laminate, ink, and the green cutting mat the arm sits on. */
+:root {
+  --bench: #eef1f0;
+  --ink: #14211c;
+  --muted: #51605a;
+  --line: #cdd5d1;
+  --track: #d6ddda;
+  --mat: #1d5a4a;
+  --filament: #ffc83d;
+  --good: #14713f;
+  --warn: #ffc02e;
+  --bad: #c22f2f;
+  --on-warn: #14211c;
+  color: var(--ink);
+  background: var(--bench);
+  font: 1rem/1.45 "Avenir Next", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bench: #16201c;
+    --ink: #e9efec;
+    --muted: #a0afa8;
+    --line: #35433d;
+    --track: #35433d;
+    --mat: #19493d;
+    --good: #2f9a5f;
+    --bad: #d9504c;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { max-width: 72rem; margin: 0 auto; padding: 1.25rem clamp(1rem, 3vw, 2rem) 3rem; }
+h1, h2, p, dl, dd, figure { margin: 0; }
+
+header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; }
+h1 { font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+#watching { color: var(--muted); }
+
+#arms-status { display: grid; gap: 1rem; margin: 1rem 0 1.5rem; }
+.verdict { display: flex; gap: 0.9rem; align-items: flex-start; }
+.verdict > div { min-width: 0; overflow-wrap: anywhere; }
+.verdict strong { display: block; font-size: clamp(1.6rem, 4.5vw, 2.4rem); font-weight: 600; line-height: 1.12; letter-spacing: -0.015em; }
+.verdict p { color: var(--muted); max-width: 70ch; margin-top: 0.2rem; }
+.verdict svg { flex: none; width: 2.4rem; height: 2.4rem; fill: var(--level); stroke: var(--on-level, #fff); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+symbol circle, symbol .shape { stroke: none; }
+symbol path:not(.shape) { fill: none; }
+symbol .ring { fill: none; stroke: var(--level); stroke-width: 3; }
+[data-level="good"] { --level: var(--good); }
+[data-level="warn"] { --level: var(--warn); --on-level: var(--on-warn); }
+[data-level="bad"] { --level: var(--bad); }
+[data-level="idle"] { --level: var(--muted); }
+
+/* A 4:3 camera beside a 2:3 mat at these widths gives both the same height. */
+#stage { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; align-items: start; }
+#cameras, #mats { display: grid; gap: 1rem; }
+.screen { position: relative; aspect-ratio: 4 / 3; background: #0c1411; border-radius: 4px; overflow: hidden; }
+.screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.screen img:not([src]) { visibility: hidden; }
+.notice { display: none; position: absolute; inset: auto 0 0; padding: 0.7rem 1rem; background: var(--warn); color: var(--on-warn); }
+.frozen .notice { display: block; }
+.frozen img { filter: grayscale(1) brightness(0.6); }
+figcaption { color: var(--muted); margin-top: 0.35rem; overflow-wrap: anywhere; }
+
+.mat { border-radius: 4px; overflow: hidden; background: var(--mat); }
+.mat svg { display: block; width: 100%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.mat text { fill: #fff; font-size: 25px; }
+.grid { stroke: #fff; stroke-opacity: 0.14; stroke-width: 1.5; }
+.fold { stroke: var(--bench); stroke-width: 8; }
+.table { stroke: #fff; stroke-opacity: 0.75; stroke-width: 3; }
+.arm { stroke: var(--filament); stroke-width: 20; }
+.pivots { stroke: var(--mat); stroke-width: 9; }
+.tool { fill: #fff; stroke: var(--mat); stroke-width: 4; }
+.stale, .offline main > :not(#arms-status) { opacity: 0.45; }
+
+section { margin-top: 2.25rem; }
+h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.5rem; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 500; }
+thead th { color: var(--muted); font-weight: 400; padding-bottom: 0.35rem; }
+tbody tr { border-top: 1px solid var(--line); }
+td, tbody th { padding: 0.7rem 0; vertical-align: top; }
+.number { text-align: right; padding-left: 1rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.range { width: 46%; padding-left: 1rem; }
+.track { position: relative; height: 8px; margin-top: 0.45rem; border-radius: 4px; background: var(--track); }
+.marker, .goal { position: absolute; top: 50%; translate: -50% -50%; border-radius: 3px; transition: left 0.3s ease-out; }
+.marker { width: 6px; height: 20px; background: var(--ink); box-shadow: 0 0 0 2px var(--bench); }
+.goal { width: 16px; height: 16px; border: 2px solid var(--muted); border-radius: 50%; }
+.ends { display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 0.4rem; min-height: 1.2em; font-size: 0.82rem; line-height: 1.2; color: var(--muted); }
+.legend { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.4rem; font-size: 0.9rem; color: var(--muted); }
+.legend i { position: static; translate: none; }
+.legend .goal { margin-left: 1rem; }
+
+#facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0 2.5rem; }
+dl > div { display: flex; justify-content: space-between; gap: 1.5rem; padding: 0.4rem 0; border-top: 1px solid var(--line); }
+dt { color: var(--muted); }
+dd { text-align: right; overflow-wrap: anywhere; min-width: 0; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 46rem) {
+  #stage { grid-template-columns: 1fr; }
+  thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  tbody tr { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0.6rem 0; }
+  tbody th, .range { grid-column: 1 / -1; width: auto; padding: 0.15rem 0; }
+  td.number { padding: 0.15rem 0; text-align: left; }
+  td.number::before { content: attr(data-label); display: block; font-size: 0.82rem; color: var(--muted); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marker, .goal { transition: none; }
+}

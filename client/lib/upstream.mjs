@@ -1,0 +1,189 @@
+// Talks to the RUA API. This module only ever sends GET requests, so nothing
+// in the client can move the robot or join its session.
+import { execFile } from "node:child_process";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+
+// Node gives each address 250 ms to connect, which crowded Wi-Fi often misses.
+setDefaultAutoSelectFamilyAttemptTimeout(2_000);
+
+const RUA_RELEASE = "0.3.0"; // The release whose HTTP contract this client follows.
+const TOKEN_PATTERN = /^[A-Za-z0-9._~+/-]+=*$/;
+const REFRESH_EARLY_MS = 60_000;
+const REREAD_AFTER_MS = 5_000;
+
+export class UpstreamError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function isLoopback(hostname) {
+  return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostname);
+}
+
+async function readCliToken(apiUrl) {
+  let stdout;
+  try {
+    ({ stdout } = await promisify(execFile)(
+      "rua",
+      ["auth", "token", "--api-url", apiUrl],
+      { timeout: 20_000 },
+    ));
+  } catch (error) {
+    throw new UpstreamError(
+      401,
+      error.code === "ENOENT"
+        ? "The rua CLI isn't installed. Install it, or set RUA_API_TOKEN."
+        : "The rua CLI didn't return a token. Run: rua auth login",
+    );
+  }
+  const { access_token: token, expires_at: expiresAt } = JSON.parse(stdout);
+  return { token, expiresAt: expiresAt * 1000 };
+}
+
+/**
+ * Returns `getToken(rejected?)`. Pass a token the API refused to force a new one.
+ * CLI tokens last minutes, so they are refreshed early and shared by all callers.
+ */
+export function createCredentials({
+  apiUrl,
+  env = process.env,
+  readToken = readCliToken,
+  now = Date.now,
+}) {
+  const { protocol, hostname } = new URL(apiUrl);
+  if (protocol !== "https:" && !isLoopback(hostname))
+    throw new Error("The API URL must use https unless it is on this computer.");
+  if (env.RUA_API_TOKEN) {
+    if (!TOKEN_PATTERN.test(env.RUA_API_TOKEN))
+      throw new Error("RUA_API_TOKEN is not a valid bearer token.");
+    return async () => env.RUA_API_TOKEN;
+  }
+  if (isLoopback(hostname)) return async () => null;
+
+  let cached = null;
+  let failure = null;
+  let pending = null;
+  let rereadAt = 0;
+
+  function refresh() {
+    pending ??= readToken(apiUrl)
+      .then(
+        (next) => {
+          if (!TOKEN_PATTERN.test(next.token ?? ""))
+            throw new UpstreamError(401, "The rua CLI returned an invalid token.");
+          cached = next;
+          failure = null;
+        },
+      )
+      .catch((error) => {
+        failure = error;
+      })
+      .finally(() => {
+        rereadAt = now() + REREAD_AFTER_MS;
+        pending = null;
+      });
+    return pending;
+  }
+
+  return async function getToken(rejected) {
+    if (cached && cached.token === rejected) cached = null;
+    const waiting = now() < rereadAt;
+    if (cached && cached.expiresAt > now()) {
+      // Keep using a valid token while its replacement is on the way.
+      if (!waiting && cached.expiresAt - REFRESH_EARLY_MS <= now())
+        void refresh();
+      return cached.token;
+    }
+    if (failure && waiting) throw failure;
+    await refresh();
+    if (cached && cached.expiresAt > now()) return cached.token;
+    throw failure ?? new UpstreamError(401, "The rua CLI returned an expired token.");
+  };
+}
+
+async function explain(response) {
+  if (response.status === 401)
+    return "RUA rejected the sign-in. Run: rua auth login";
+  const body = await response.text().catch(() => "");
+  try {
+    const { detail } = JSON.parse(body);
+    if (typeof detail === "string") return detail;
+  } catch {}
+  return `RUA answered with HTTP ${response.status}.`;
+}
+
+export function createApi({ apiUrl, getToken }) {
+  const { origin } = new URL(apiUrl);
+
+  async function send(path, timeoutMs, token) {
+    const headers = { "x-rua-client-version": RUA_RELEASE };
+    if (token) headers.authorization = `Bearer ${token}`;
+    try {
+      return await fetch(origin + path, {
+        headers,
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      throw new UpstreamError(
+        0,
+        error.name === "TimeoutError"
+          ? "RUA took too long to answer."
+          : `Couldn't reach the RUA service (${error.cause?.code ?? error.message}).`,
+      );
+    }
+  }
+
+  async function get(path, { timeoutMs = 4_000 } = {}) {
+    const token = await getToken();
+    let response = await send(path, timeoutMs, token);
+    if (response.status === 401 && token) {
+      await response.body?.cancel();
+      response = await send(path, timeoutMs, await getToken(token));
+    }
+    if (!response.ok)
+      throw new UpstreamError(response.status, await explain(response));
+    return response;
+  }
+
+  return { get, json: async (path) => (await get(path)).json() };
+}
+
+/** Picks a robot by ID, alias or location, or the only one available. */
+export async function findRobot(api, wanted) {
+  const robots = await api.json("/v1/robots");
+  const matches = wanted
+    ? robots.filter((robot) =>
+        [robot.id, robot.alias, robot.location_name].includes(wanted),
+      )
+    : robots;
+  if (matches.length === 1) return matches[0];
+  const listing = robots
+    .map((robot) => `  ${robot.id}  ${robot.alias ?? robot.location_name ?? ""}`)
+    .join("\n");
+  if (robots.length === 0)
+    throw new Error("No robots are assigned to this account.");
+  throw new Error(
+    `${wanted ? `"${wanted}" matches ${matches.length} robots` : "Several robots are available"}. Pass --robot with one of these IDs:\n${listing}`,
+  );
+}
+
+/** Like `findRobot`, but waits out network trouble and server outages. */
+export async function waitForRobot(api, wanted, { onRetry, retryMs = 2_000 }) {
+  for (;;) {
+    try {
+      return await findRobot(api, wanted);
+    } catch (error) {
+      const temporary =
+        error instanceof UpstreamError &&
+        (error.status === 0 || error.status >= 500);
+      if (!temporary) throw error;
+      onRetry(error);
+      await sleep(retryMs);
+    }
+  }
+}
