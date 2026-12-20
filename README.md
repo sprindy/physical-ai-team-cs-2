@@ -81,9 +81,24 @@ Once verified, give it a live physical task:
 uv run demos/openai_agent_demo.py --camera wrist "Open and close the gripper twice to wave hello."
 ```
 
-## Run the box tasks
+## Run the box commands
 
-[`tasks/`](tasks/README.md) has four tasks that find boxes with the arm camera and move them on or off the black tablet. They need a supervised robot that has been taught where to look. Grip and reach on the real arm are still TBD.
+From the repository root with Node.js 24, install the task dependencies once.
+Each command below starts a fresh simulation without a robot or credentials.
+
+```sh
+npm --prefix tasks ci
+node cmds/run.js boxes-in
+node cmds/run.js boxes-out
+```
+
+`boxes-in` moves all remaining outside boxes onto the tablet. `boxes-out`
+clears it. Both move one box at a time and verify the count after each drop.
+Use `box-in` or `box-out` for a single transfer.
+
+See [cmds/](cmds/README.md) for commands, tests and the supervised live checklist.
+[tasks/](tasks/README.md) provides the underlying search, pickup and placement
+operations. Physical grip and reach with this setup remain TBD.
 
 ## Detect and place a box with RUA Cloud
 

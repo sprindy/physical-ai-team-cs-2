@@ -1,0 +1,10 @@
+{
+  "name": "cs2-box-commands",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "boxes-in": "node run.js boxes-in",
+    "boxes-out": "node run.js boxes-out",
+    "test": "node --test test/*.test.js"
+  }
+}

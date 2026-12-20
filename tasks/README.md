@@ -13,6 +13,9 @@ The arm camera finds and lines up on boxes. The `overhead` phone only decides wh
 
 > **Tested in simulation only.** Detection was also checked on two photos of the arena. Real arm camera pictures, grip, reach and timing are TBD.
 
+See [cmds/](../cmds/README.md) for the single-box shortcuts and multi-box
+commands. The multi-box commands require an overhead view to verify progress.
+
 ## Set up
 
 You need Node.js 24 and a controller with the HTTP API and the `shift` move.
@@ -71,7 +74,7 @@ node run.js move_box_inside_arena --live
 
 It asks once before moving. Ctrl+C stops the arm. `--minutes` sets how long it keeps looking, 5 by default. The result is one line of JSON, and the exit code is 0 only if the task succeeded.
 
-A task ends at the first refused, limited or uncertain move and never retries. If the claw may hold a box, it stays closed. Tasks can't turn the motors on or off, so type `park` in the controller when you finish.
+A task ends at the first refused, limited or uncertain move and never retries. If the claw may hold a box, it stays closed. Tasks can't turn the motors on or off. Only type `park` in the controller after checking the jaws are empty and the return path is clear.
 
 ## What it can't see
 
@@ -99,7 +102,7 @@ A motion step may run only when the camera view is fresh, the target box and des
 
 ## Repeated tasks
 
-For an agent or a person to carry out by repeating the tasks above.
+The [command runner](../cmds/README.md) implements the two all-box tasks. Moving exactly N boxes is still planned.
 
 | Task | Human example | Result |
 | --- | --- | --- |

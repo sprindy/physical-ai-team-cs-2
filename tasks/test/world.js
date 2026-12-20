@@ -167,7 +167,7 @@ export function createWorld({ boxes = [], phone = false, start = {} } = {}) {
 }
 
 /** What the operator would teach in this world. */
-export function taught() {
+export function taught(angles = [-60, 60]) {
   const world = createWorld({ boxes: [{ x: 260, y: 0, angle: 0 }] });
   const [box] = locateBoxes(world.wristPicture(), UNIT);
   const at = (pan) => ({
@@ -183,7 +183,7 @@ export function taught() {
       picture: { width: 320, height: 240 },
       view: viewOf(box),
     },
-    look: [at(-60), at(60)],
+    look: angles.map(at),
     // The base is 210 mm left of the picture's middle, which is 168 pixels.
     overhead: { base: { x: 0.5, y: (200 + 168) / 400 }, padAzimuth: 0 },
   };

@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { connectArm } from "./arm.js";
+import { openOperator } from "./operator.js";
 import { TaskError } from "./errors.js";
-import { readSetup, saveSetup, setupPath } from "./setup.js";
+import { saveSetup, setupPath } from "./setup.js";
 import { runTask, tasks } from "./tasks.js";
 import { lessons } from "./teach.js";
-import { openCameras, stillCamera } from "./vision.js";
 
 const HELP = `Usage: node run.js <task> --live
        node run.js <find task> --image <photo>     Practice with a dry-run controller
@@ -51,41 +49,7 @@ async function main() {
   if (live === Boolean(values.image)) throw new TaskError("usage", "Pass either --live or --image.");
   if (!live && !name.startsWith("find"))
     throw new TaskError("usage", "One photo can't show a box being moved. Practice with a find task.");
-  if (live && !process.stdin.isTTY)
-    throw new TaskError("usage", "Live tasks need a terminal with someone watching the arm.");
-  const minutes = Number(values.minutes);
-  if (!(minutes > 0)) throw new TaskError("usage", "--minutes must be above 0.");
-  const key = process.env.CONTROLLER_KEY;
-  if (!key) throw new TaskError("usage", "Set CONTROLLER_KEY to the key the controller uses.");
-
-  const arm = connectArm({ url: values.api, key, mode: live ? "live" : "dry" });
-  const setup = await readSetup(values.setup);
-  const { robot } = await arm.state();
-  const cameras = live
-    ? await openCameras({ robot, wristName: values.wrist })
-    : await stillCamera(values.image);
-  const say = (text) => console.error(text);
-  const stopping = new AbortController();
-  const interrupt = () => {
-    if (stopping.signal.aborted) return;
-    say("Stopping.");
-    stopping.abort();
-    arm.stop().then(
-      ({ message }) => say(message),
-      (error) => say(`STOP NOT CONFIRMED. Use the physical power cutoff if the arm moves. ${error.message}`),
-    );
-  };
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
-  const ask = async (question) => {
-    const term = createInterface({ input: process.stdin, output: process.stderr });
-    term.on("SIGINT", interrupt);
-    try {
-      return await term.question(question, { signal: stopping.signal });
-    } finally {
-      term.close();
-    }
-  };
+  const { arm, cameras, setup, robot, say, ask, yes, signal, minutes } = await openOperator(values);
   if (teach) {
     const { pad, rise, reset, base } = values;
     await saveSetup(await teach({ arm, cameras, setup, ask, say, pad, rise, reset, base }), values.setup);
@@ -94,21 +58,21 @@ async function main() {
   }
   const confirm = async (stops) => {
     say(`${name} on ${robot}. The arm will sweep ${stops} places${name.startsWith("move") ? " and move one box" : ""}.`);
-    return /^y/i.test(await ask("Is the area clear, with someone at the power cutoff? (y/N) "));
+    return yes("Is the area clear, with someone at the power cutoff?");
   };
   try {
     const result = await runTask(name, {
       arm,
       cameras,
       setup,
-      signal: stopping.signal,
+      signal,
       minutes,
       say,
       confirm: live ? confirm : undefined,
     });
     console.log(JSON.stringify(result));
   } finally {
-    if (live) say("The motors are still on. When finished, type park in the controller's terminal.");
+    if (live) say("Motors may still be on. Only park with empty jaws and a clear return path.");
   }
 }
 

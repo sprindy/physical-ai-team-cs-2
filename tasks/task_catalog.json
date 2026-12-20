@@ -108,7 +108,9 @@
     },
     {
       "id": "put_all_boxes_on_arena",
+      "command": "node ../cmds/run.js boxes-in --live",
       "aliases": [
+        "boxes-in",
         "put all boxes on arena",
         "move all boxes onto the arena",
         "place every box inside the arena"
@@ -116,6 +118,8 @@
       "goal": "Place every detected box fully inside the arena.",
       "parameters": {},
       "preconditions": [
+        "operator_confirmed_box_counts",
+        "fresh_overhead_and_wrist_views",
         "arena_visible",
         "fresh_observation",
         "inside_destination_space_available",
@@ -165,7 +169,9 @@
     },
     {
       "id": "move_all_boxes_outside_arena",
+      "command": "node ../cmds/run.js boxes-out --live",
       "aliases": [
+        "boxes-out",
         "move all boxes outside the arena",
         "take every box off the arena",
         "clear the arena"
@@ -173,6 +179,8 @@
       "goal": "Place every detected box fully outside the arena.",
       "parameters": {},
       "preconditions": [
+        "operator_confirmed_box_counts",
+        "fresh_overhead_and_wrist_views",
         "arena_visible",
         "fresh_observation",
         "outside_destination_space_available",

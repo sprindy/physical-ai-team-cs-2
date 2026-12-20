@@ -143,7 +143,7 @@ export function isClear({ image, boxes }, zone, grasp) {
     : light >= 0.9 && dark <= 0.03 && colored <= 0.03;
 }
 
-async function lookOverhead(run) {
+export async function lookOverhead(run) {
   const image = await run.cameras.overhead(run.signal);
   if (!image) return null;
   // The detector can lose the pad's outline at one size and find it at another.
@@ -191,7 +191,7 @@ async function goOver(run, { x, y }) {
  * Sweeps until a wanted box is in view and, for a move, a clear spot has been seen
  * too. Goes over the same stops again until the time is up.
  */
-async function search(run, { zone = null, spot: spotZone = null }) {
+async function search(run, { zone = null, spot: spotZone = null, overview }) {
   const { stops, setup, say } = run;
   const { unit } = setup.grasp;
   const isWanted = (box, boxes) =>
@@ -224,7 +224,7 @@ async function search(run, { zone = null, spot: spotZone = null }) {
     if (await inspect({ stop: null })) return { target, spot };
   }
   const from = azimuthOf(start.toolMm);
-  const hint = directionTo(await lookOverhead(run), zone, setup.overhead, from);
+  const hint = directionTo(overview ?? await lookOverhead(run), zone, setup.overhead, from);
   if (hint) say("The overhead camera sees a suitable box. Starting there.");
   let first = nearestStop(stops, hint?.azimuth ?? from);
   if (hint?.position) {
@@ -240,6 +240,9 @@ async function search(run, { zone = null, spot: spotZone = null }) {
       await goToStop(run, index);
       if (await inspect({ stop: index })) return { target, spot };
     }
+    // The batch inventory already identified a source. An unsuccessful
+    // full sweep means we can't reach it or have nowhere to put it.
+    if (overview) throw nothingFound({ zone, spotZone, target, passedOver });
     first = run.at;
   }
 }
@@ -376,15 +379,18 @@ async function find(run, zone) {
   };
 }
 
-async function moveOne(run, zone) {
-  const { say, setup } = run;
-  const from = opposite[zone];
+export async function checkOpen(run) {
   const { gripper } = await readArm(run);
   // Opening it here could drop whatever it holds.
   if (!(gripper >= 0.8))
     throw new TaskError("not_ready", "The claw isn't open. Check that it is empty, then type open.");
+}
 
-  const { target, spot } = await search(run, { zone: from, spot: zone });
+export async function transfer(run, zone, overview) {
+  const { say, setup } = run;
+  const from = opposite[zone];
+  await checkOpen(run);
+  const { target, spot } = await search(run, { zone: from, spot: zone, overview });
   await goToStop(run, target.stop);
   if (target.position) await goOver(run, target.position);
   const { boxes } = await look(run);
@@ -403,12 +409,23 @@ async function moveOne(run, zone) {
   say(`Carrying it to the clear spot ${place[zone]}.`);
   await goToStop(run, spot);
   await checkHeld(run, grip);
+  // The carried carton can obscure the wrist view. The spot was last seen
+  // before pickup, so supervised skills check again before descending.
+  if (run.confirmDrop) {
+    if (!(await run.confirmDrop(zone)))
+      throw new TaskError("declined", "Drop not confirmed. The claw stays closed.");
+    await checkHeld(run, grip);
+  }
   await letGo(run, zone);
   await checkPlaced(run, zone);
-  const frame = await lookOverhead(run);
+  return lookOverhead(run);
+}
+
+async function moveOne(run, zone) {
+  const frame = await transfer(run, zone);
   return {
     outcome: "moved",
-    from,
+    from: opposite[zone],
     to: zone,
     overhead: frame && frame.boxes.map((seen) => seen.zone),
   };
@@ -422,11 +439,18 @@ export const tasks = {
 };
 
 /**
- * Runs one task. `confirm` is asked once, before anything moves. On failure the
- * error says whether the claw may still hold a box.
+ * `confirm` runs before motion. Optional `confirmDrop` runs at working height
+ * over the destination. On failure the error flags a potentially held box.
  */
-export async function runTask(name, { arm, cameras, setup, signal, minutes = 5, say = () => {}, confirm }) {
+export async function runTask(name, options) {
   if (!Object.hasOwn(tasks, name)) throw new TaskError("unknown", `No task "${name}".`);
+  return withTaskSession(options, async (run) => ({ task: name, ...(await tasks[name](run)) }));
+}
+
+// Keep one set of taught stops, deadline and abort state across related moves.
+export async function withTaskSession(
+  { arm, cameras, setup, signal, minutes = 5, say = () => {}, confirm, confirmDrop }, execute,
+) {
   checkSetup(setup);
   const run = {
     arm,
@@ -434,6 +458,7 @@ export async function runTask(name, { arm, cameras, setup, signal, minutes = 5, 
     setup,
     signal,
     say,
+    confirmDrop,
     stops: planStops(setup.look),
     at: null, // The stop the arm was last at,
     onStop: false, // and whether it is still exactly there.
@@ -444,7 +469,7 @@ export async function runTask(name, { arm, cameras, setup, signal, minutes = 5, 
     throw new TaskError("declined", "Not started. Nothing moved.");
   run.deadline = performance.now() + minutes * 60_000;
   try {
-    return { task: name, ...(await tasks[name](run)) };
+    return await execute(run);
   } catch (error) {
     const reason = signal?.aborted ? new TaskError("stopped", "Stopped.") : error;
     if (run.holding) reason.message += " The claw may still hold a box.";
