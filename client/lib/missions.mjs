@@ -16,7 +16,26 @@ const STILL_FRAME_MS = 1_000;
 const KEEP_LOG = 80;
 const KEEP_HISTORY = 6;
 
+// The round this table plays: a box with something inside is hazardous and
+// belongs on the arena. An empty one is safe and stays outside. A mission that
+// `feels` tells them apart by how a box feels in the claw, which is taught first.
 export const MISSIONS = [
+  {
+    name: "hazards-in",
+    title: "Contain the hazards",
+    detail: "Feels every box. Ones with something inside go onto the arena, empty ones off it.",
+    to: "in",
+    batch: true,
+    feels: true,
+  },
+  {
+    name: "box-check",
+    title: "Check one box",
+    detail: "Picks one box up, says whether something is inside and puts it back.",
+    to: null,
+    batch: false,
+    feels: true,
+  },
   {
     name: "boxes-in",
     title: "Fill the arena",
@@ -64,6 +83,12 @@ const LEARN = {
   skips: ["setup", "overhead"],
 };
 
+// The two boxes every other one is compared with. Each runs like a mission.
+const TEACH = [
+  { name: "feel-empty", title: "Teach an empty box", to: null, batch: false, feels: true, teaches: "soft", skips: ["feel"] },
+  { name: "feel-full", title: "Teach a full box", to: null, batch: false, feels: true, teaches: "hard", skips: ["feel"] },
+];
+
 /** A request that can't be carried out as sent, with the HTTP status to answer. */
 export class MissionError extends Error {
   constructor(status, message) {
@@ -75,7 +100,7 @@ export class MissionError extends Error {
 // The task code needs Node.js 24 and `npm --prefix tasks ci`. Loading it only
 // when a mission needs it keeps the rest of the dashboard free of both.
 export async function loadToolkit() {
-  const [cmds, simulation, arm, setup, vision, teach, align, tasks] = await Promise.all([
+  const [cmds, simulation, arm, setup, vision, teach, align, tasks, feel] = await Promise.all([
     import("../../cmds/commands.js"),
     import("../../cmds/simulation.js"),
     import("../../tasks/arm.js"),
@@ -84,6 +109,7 @@ export async function loadToolkit() {
     import("../../tasks/teach.js"),
     import("../../tasks/align.js"),
     import("../../tasks/tasks.js"),
+    import("../../tasks/feel.js"),
   ]);
   return {
     commands: cmds.commands,
@@ -100,6 +126,8 @@ export async function loadToolkit() {
     openCameras: vision.openCameras,
     pickCameras: vision.pickCameras,
     encode: vision.encode,
+    feelProblem: feel.feelProblem,
+    describeFeel: feel.describe,
   };
 }
 
@@ -134,8 +162,8 @@ function askController(url, { method = "GET", headers = {}, body, timeoutMs = 2_
 /** What the page shows once a command has ended well, whichever command it was. */
 function summarize(result, mission) {
   if (mission.batch) {
-    const { outcome, from, to, moved, total, counts } = result;
-    return { outcome, from, to, moved, total, counts };
+    const { outcome, from, to, moved, total, counts, checked, hazards, safe } = result;
+    return { outcome, from, to, moved, total, counts, ...(mission.feels && { checked, hazards, safe }) };
   }
   const seen = result.overhead;
   const count = (zone) => seen.filter((found) => found === zone).length;
@@ -143,9 +171,11 @@ function summarize(result, mission) {
     outcome: result.outcome,
     from: result.from,
     to: result.to,
-    moved: 1,
+    moved: result.from === result.to ? 0 : 1,
     total: seen ? seen.length : null,
     counts: seen ? { in: count("in"), out: count("out") } : null,
+    // How the box felt, and what that makes it: "hard" has something inside.
+    ...(mission.feels && { kind: result.kind, sure: result.sure ?? null, reading: result.reading }),
   };
 }
 
@@ -337,6 +367,16 @@ export function createMissions({
           : error.message,
       );
     }
+    const unfelt = kit.feelProblem(setup?.feel);
+    add(
+      "feel",
+      "Feel of the boxes",
+      !unfelt,
+      unfelt
+        ? `${unfelt} Sorting needs both. Use the Teach buttons below, with only that box on the table.`
+        : `Taught. Empty: ${kit.describeFeel(setup.feel.soft)}. With something inside: ${kit.describeFeel(setup.feel.hard)}.`,
+      "feel",
+    );
 
     const robotId = state?.robot ?? robot?.id;
     if (!api || !robotId)
@@ -410,7 +450,9 @@ export function createMissions({
   const blocks = (check, mission) =>
     !check.ok &&
     !mission.skips?.includes(check.id) &&
-    (check.needs === "all" || (check.needs === "batch" && mission.batch));
+    (check.needs === "all" ||
+      (check.needs === "batch" && mission.batch) ||
+      (check.needs === "feel" && mission.feels));
 
   async function openLive(kit, current) {
     const { checks, arm, setup, robotId, start } = await inspect(kit);
@@ -478,8 +520,18 @@ export function createMissions({
     current.ended = true;
     const { view, mission } = current;
     Object.assign(view, { state, prompt: null, endedAt: Date.now(), ...fields });
+    const { result } = view;
     const text =
-      view.error?.message ?? (mission === LEARN ? "Learned the grip." : `${view.result?.moved ?? 0} moved.`);
+      view.error?.message ??
+      (mission === LEARN
+        ? "Learned the grip."
+        : mission.teaches
+          ? "Taught."
+          : !mission.feels
+            ? `${result?.moved ?? 0} moved.`
+            : mission.batch
+              ? `${result?.hazards ?? 0} hazardous, ${result?.safe ?? 0} safe.`
+              : result?.kind === "hard" ? "Hazardous." : "Safe.");
     note(current, state === "done" ? "Done." : text);
     history = [
       {
@@ -488,6 +540,7 @@ export function createMissions({
         title: mission.title,
         mode: view.mode,
         state,
+        feels: view.feels,
         moved: view.progress?.moved ?? 0,
         at: view.endedAt,
         text,
@@ -540,6 +593,11 @@ export function createMissions({
           : undefined,
         confirmDrop: view.askDrop ? (zone) => ask(current, { kind: "drop", zone }) : undefined,
       });
+      // Only what a real arm felt is kept. The simulation's numbers are made up.
+      if (live && result.feel) {
+        await kit.saveSetup({ ...(await kit.readSetup(setupFile)), feel: result.feel }, setupFile);
+        inspectedAt = -Infinity;
+      }
       const summary = summarize(result, mission);
       if (!mission.batch)
         view.progress = { moved: 1, left: 0, total: summary.total, counts: summary.counts };
@@ -748,7 +806,8 @@ export function createMissions({
         power: { can: Boolean(operatorKey), state: readiness },
         live: {
           ok: !checks.some((check) => !check.ok && check.needs === "all"),
-          batch: !checks.some((check) => !check.ok),
+          batch: !checks.some((check) => !check.ok && check.needs !== "feel"),
+          feel: !checks.some((check) => !check.ok),
           checks,
         },
       };
@@ -759,7 +818,7 @@ export function createMissions({
      * Repeating an `id` returns the mission it started.
      */
     start({ mission: name, mode, id, askDrop, park, minutes, pad = 8, sweep = 45 }) {
-      const mission = name === LEARN.name ? LEARN : MISSIONS.find((known) => known.name === name);
+      const mission = name === LEARN.name ? LEARN : [...MISSIONS, ...TEACH].find((known) => known.name === name);
       if (!mission) throw new MissionError(400, "No such mission.");
       if (mission === LEARN) {
         if (mode !== "live") throw new MissionError(400, "The arm learns on the real table only.");
@@ -798,6 +857,8 @@ export function createMissions({
           title: mission.title,
           to: mission.to,
           batch: mission.batch,
+          feels: Boolean(mission.feels),
+          teaches: mission.teaches ?? null,
           mode,
           // A carried box hides the spot from the arm camera, so a real drop is
           // checked by a person unless whoever starts it says otherwise.

@@ -7,7 +7,8 @@ import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createMissions, loadToolkit } from "../lib/missions.mjs";
+import { createMissions, loadToolkit, MISSIONS } from "../lib/missions.mjs";
+import { createInterpreter } from "../lib/voice.mjs";
 import { batchScene } from "../../cmds/simulation.js";
 import { createWorld, onPad } from "../../tasks/test/world.js";
 
@@ -254,7 +255,14 @@ test("a live mission lists what it still needs and moves nothing without it", as
   const { live, simulation, missions: offered } = await missions.list();
   assert.equal(simulation, true);
   assert.equal(live.ok, false);
-  assert.deepEqual(offered.map(({ name }) => name), ["boxes-in", "boxes-out", "box-in", "box-out"]);
+  assert.deepEqual(
+    offered.map(({ name }) => name),
+    ["hazards-in", "box-check", "boxes-in", "boxes-out", "box-in", "box-out"],
+  );
+  // Sorting waits for both kinds of box to be taught. Moving boxes doesn't.
+  const unfelt = live.checks.find(({ id }) => id === "feel");
+  assert.deepEqual([unfelt.ok, unfelt.needs], [false, "feel"]);
+  assert.match(unfelt.detail, /an empty box and a box with something inside/);
   const failing = Object.fromEntries(live.checks.filter(({ ok }) => !ok).map(({ id, detail }) => [id, detail]));
   assert.match(failing.controller, /npm run live/);
   assert.match(failing.key, /CONTROLLER_KEY/);
@@ -728,4 +736,41 @@ test("a stop from the Commands tab ends the mission, and other commands wait for
   assert.equal((await until(over)).state, "stopped");
   assert.equal(sent.length, 1, "the stop still went to the controller");
   assert.equal((await post("/api/commands", { command: "lift 20 mm", mode: "dry" })).status, 202);
+});
+
+test("a simulated sort feels every box once and ends with the hazards on the arena", async () => {
+  const missions = createMissions({ controllerUrl: NOWHERE, simStepMs: 0 });
+  const { until } = follow(missions);
+  assert.equal(missions.start({ mission: "hazards-in", mode: "simulation" }).feels, true);
+  const done = await until(over);
+  assert.equal(done.state, "done", done.error?.message);
+  assert.deepEqual(done.result, {
+    outcome: "complete", from: undefined, to: undefined, moved: 2, total: 3,
+    counts: { in: 1, out: 2 }, checked: 3, hazards: 1, safe: 2,
+  });
+  assert.deepEqual(done.progress, { moved: 3, left: 0, total: 3, counts: { in: 1, out: 2 }, hazards: 1, safe: 2 });
+  assert.ok(done.log.some(({ text }) => /Something is inside: claw stopped 50% open/.test(text)));
+
+  missions.dismiss();
+  missions.start({ mission: "box-check", mode: "simulation" });
+  const checked = await until(({ state, name }) => name === "box-check" && state === "done");
+  assert.deepEqual(
+    [checked.result.kind, checked.result.moved, checked.result.reading],
+    ["hard", 0, { opening: 0.5, load: 9 }],
+  );
+});
+
+test("a spoken command is worked out for the control link only, and starts nothing by itself", async () => {
+  const missions = rehearsal({ simStepMs: 0 });
+  const { origin, post } = await startApp(missions, { voice: createInterpreter({ missions: MISSIONS }) });
+  assert.equal((await post("/api/voice", { text: "contain the hazards" }, "guess")).status, 403);
+  const heard = await (await post("/api/voice", { text: "simulate containing the hazards" })).json();
+  assert.deepEqual(
+    [heard.action, heard.mission, heard.title, heard.mode],
+    ["start", "hazards-in", "Contain the hazards", "simulation"],
+  );
+  assert.equal((await (await post("/api/voice", { text: "stop!" })).json()).action, "stop");
+  assert.equal((await (await post("/api/voice", {})).json()).action, "none");
+  assert.equal(missions.isActive(), false);
+  assert.equal((await fetch(`${origin}/voice.js`)).status, 200);
 });

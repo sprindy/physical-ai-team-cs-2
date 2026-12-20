@@ -2,9 +2,27 @@ import { createWorld, taught } from "../tasks/test/world.js";
 
 export function simulate(command) {
   if (command === "boxes-in" || command === "boxes-out") return batchScene(command === "boxes-out");
-  const box = command === "box-in" ? { x: 160, y: 192, angle: 35 } : { x: 250, y: 30, angle: 70 };
+  if (command === "hazards-in") return sortScene();
+  const outside = { x: 160, y: 192, angle: 35 };
+  const box = { "box-in": outside, "box-check": { ...outside, hard: true }, "feel-empty": outside, "feel-full": { ...outside, hard: true } }[
+    command
+  ] ?? { x: 250, y: 30, angle: 70 };
   const world = createWorld({ boxes: [box], phone: true });
   world.setup = taught();
+  return world;
+}
+
+/**
+ * An empty box on the arena and, outside, one with something inside and another
+ * empty one. Sorting moves the first two across and puts the third back down.
+ */
+export function sortScene() {
+  const radians = (degrees) => (degrees * Math.PI) / 180;
+  const at = (angle, reach, hard = false) => ({
+    x: reach * Math.cos(radians(angle)), y: reach * Math.sin(radians(angle)), angle, hard,
+  });
+  const world = createWorld({ boxes: [at(-12, 260), at(45, 250, true), at(-45, 250)], phone: true });
+  world.setup = taught([-70, -12, 12, 70]);
   return world;
 }
 

@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { TaskError } from "../tasks/errors.js";
 import { openOperator } from "../tasks/operator.js";
+import { saveSetup } from "../tasks/setup.js";
 import { commands } from "./commands.js";
 
 const HELP = `Usage: node cmds/run.js <command> [--live] [--setup FILE] [--api URL] [--wrist NAME] [--minutes N]
@@ -10,9 +11,15 @@ const HELP = `Usage: node cmds/run.js <command> [--live] [--setup FILE] [--api U
   boxes-out  Take every remaining box off the tablet.
   box-in     Bring one box onto the tablet.
   box-out    Take one box off the tablet.
+  hazards-in Feel every box. Ones with something inside go onto the tablet,
+             empty ones off it.
+  box-check  Pick one box up, say whether something is inside and put it back.
+  feel-empty Teach how an empty box feels, from the one box on the table.
+  feel-full  Teach how a box with something inside feels, likewise.
 
 Commands simulate by default. Live runs need CONTROLLER_KEY, a taught arm
-and an operator at the terminal. Both all-box commands also need overhead video.`;
+and an operator at the terminal. The all-box commands also need overhead video.
+hazards-in and box-check need both feel commands run once on this table.`;
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -49,7 +56,7 @@ async function main() {
       say(`Detected ${counts.in} inside and ${counts.out} outside.`);
       return yes("Do the counts cover EVERY box (up to 5), with clear paths and someone at the cutoff?");
     }
-    return yes("Move one box? Check the path is clear and someone is at the power cutoff.");
+    return yes("Pick up one box? Check the path is clear and someone is at the power cutoff.");
   };
   const confirmDrop = (zone) => {
     const where = zone === "in" ? "inside" : "outside";
@@ -57,6 +64,10 @@ async function main() {
   };
   try {
     const result = await commands[skill]({ ...operator, confirm, confirmDrop });
+    if (result.feel) {
+      await saveSetup({ ...operator.setup, feel: result.feel }, values.setup);
+      say("Saved how that box feels.");
+    }
     console.log(JSON.stringify({ skill, mode: "live", ...result }));
   } finally {
     say("Motors may still be on. Only park with empty jaws and a clear return path.");

@@ -14,7 +14,7 @@ const LIFTING = ["shoulder_lift", "elbow_flex", "wrist_flex"];
 const LEAST_GAP = { opening: 0.04, load: 1.5 };
 const UNSURE = 0.15; // This close to the middle, the answer is a guess.
 
-export const KINDS = { soft: "empty", hard: "with something inside" };
+export const KINDS = { soft: "an empty box", hard: "a box with something inside" };
 
 /** The load on each lifting joint, or null if the arm doesn't report any. */
 export function loadsOf({ joints = [] }) {
@@ -56,7 +56,7 @@ export function signalsOf(feel) {
 export function feelProblem(feel) {
   const missing = Object.keys(KINDS).filter((kind) => !Number.isFinite(feel?.[kind]?.opening));
   if (missing.length)
-    return `Not taught yet: a box that is ${missing.map((kind) => KINDS[kind]).join(", and one that is ")}.`;
+    return `Not taught yet: ${missing.map((kind) => KINDS[kind]).join(" and ")}.`;
   if (!signalsOf(feel).length)
     return `The two taught boxes feel the same to the arm (${describe(feel.soft)} and ${describe(feel.hard)}). Teach them again with a fuller box.`;
   return null;

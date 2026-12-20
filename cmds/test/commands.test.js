@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { onPad } from "../../tasks/test/world.js";
 import { commands } from "../commands.js";
 import { inventory } from "../inventory.js";
-import { batchScene } from "../simulation.js";
+import { batchScene, simulate, sortScene } from "../simulation.js";
 
 const pickups = (world) => world.moves.filter((step) => step.gripper === 0).length;
 
@@ -119,4 +119,55 @@ test("a center on either side cannot hide a box crossing the border", () => {
     const boxes = [{ x, y: 100, angle: Math.PI / 4, length: 50, width: 30, zone }];
     assert.throws(() => inventory({ ...frame, boxes }), { code: "unclear" });
   }
+});
+
+test("hazards-in feels each box once, moves only those on the wrong side and counts after each", async () => {
+  const world = sortScene();
+  const [emptyInside, fullOutside, emptyOutside] = world.boxes.map((box) => ({ ...box }));
+  const progress = [];
+  world.progress = (now) => progress.push(now);
+  const result = await commands["hazards-in"](world);
+  assert.deepEqual(result, {
+    task: "contain_hazards", outcome: "complete",
+    checked: 3, moved: 2, hazards: 1, safe: 2, total: 3, counts: { in: 1, out: 2 },
+  });
+  assert.equal(pickups(world), 3, "a box put back down is never picked up again");
+  assert.deepEqual(world.boxes.map(onPad), [false, true, false]);
+  assert.deepEqual(world.boxes.map(({ hard }) => hard), [false, true, false]);
+  const shift = (box, was) => Math.hypot(box.x - was.x, box.y - was.y);
+  assert.ok(shift(world.boxes[2], emptyOutside) < 3, "the safe box outside went back down where it was");
+  assert.ok(shift(world.boxes[0], emptyInside) > 50 && shift(world.boxes[1], fullOutside) > 50);
+  assert.deepEqual(progress.map(({ moved, left }) => [moved, left]), [[0, 3], [1, 2], [2, 1], [3, 0]]);
+});
+
+test("a box is felt only against two taught boxes that feel different", async () => {
+  const world = simulate("box-check");
+  const checked = await commands["box-check"](world);
+  assert.deepEqual([checked.kind, checked.reading, checked.from, checked.to], ["hard", { opening: 0.5, load: 9 }, "out", "out"]);
+  assert.equal(onPad(world.boxes[0]), false);
+
+  for (const feel of [undefined, { soft: { opening: 0.4, load: 1 } }, { soft: { opening: 0.4, load: 1 }, hard: { opening: 0.41, load: 1.5 } }]) {
+    const untaught = simulate("box-check");
+    untaught.setup.feel = feel;
+    await assert.rejects(commands["box-check"](untaught), { code: "feel", message: /Nothing moved/ });
+    assert.equal(untaught.moves.length, 0);
+  }
+
+  // Teaching returns what to save, and only replaces the kind that was taught.
+  const taughtFull = await commands["feel-full"](simulate("feel-full"));
+  assert.deepEqual(taughtFull.feel.hard, { opening: 0.5, load: 9 });
+  const empty = simulate("feel-empty");
+  empty.setup.feel = undefined;
+  assert.deepEqual((await commands["feel-empty"](empty)).feel, { soft: { opening: 0.4, load: 1.2 } });
+});
+
+test("without load readings the claw's opening alone tells the boxes apart", async () => {
+  const world = simulate("box-check");
+  const { state } = world.arm;
+  world.arm.state = async () => {
+    const now = await state();
+    return { ...now, joints: now.joints.map(({ effort, ...joint }) => ({ ...joint, effort: null })) };
+  };
+  const checked = await commands["box-check"](world);
+  assert.deepEqual([checked.kind, checked.reading], ["hard", { opening: 0.5, load: null }]);
 });

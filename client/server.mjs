@@ -8,7 +8,8 @@ import { createApp } from "./lib/app.mjs";
 import { openArm } from "./lib/arm.mjs";
 import { createCommands } from "./lib/commands.mjs";
 import { createCameraHub, createRobotFeed, REFRESH_MS } from "./lib/feeds.mjs";
-import { createMissions } from "./lib/missions.mjs";
+import { createMissions, MISSIONS } from "./lib/missions.mjs";
+import { createInterpreter } from "./lib/voice.mjs";
 import { createApi, createCredentials, isLoopback, waitForRobot } from "./lib/upstream.mjs";
 
 const HELP = `Web dashboard for a RUA robot. Anyone with the link can watch.
@@ -31,6 +32,9 @@ Usage: node server.mjs [options]
   --setup <file>         What the arm was taught. Default: ../tasks/setup.json
   --no-local-control     Ask for the control key on this computer too. Use it
                          behind a proxy that passes requests on as localhost
+  --voice-model <name>   Local Ollama model that works out spoken commands the
+                         dashboard doesn't know the words of (VOICE_MODEL).
+                         Default: qwen3.5:4b. Use "off" for known words only
   --refresh <seconds>    How often to ask RUA for readings and pictures
                          (REFRESH_SECONDS). Default: ${REFRESH_MS / 1000}. Raise it if RUA
                          answers that there are too many requests
@@ -78,6 +82,7 @@ async function main() {
       arm: { type: "string" },
       setup: { type: "string" },
       "local-control": { type: "boolean", default: true },
+      "voice-model": { type: "string", default: process.env.VOICE_MODEL || "qwen3.5:4b" },
       refresh: { type: "string", default: process.env.REFRESH_SECONDS || String(REFRESH_MS / 1000) },
       help: { type: "boolean", default: false },
     },
@@ -131,7 +136,11 @@ async function main() {
   });
 
   const localControl = values["local-control"];
-  const app = createApp({ feed, cameras, commands, missions, controlKey, key, localOnly, localControl });
+  const voice = createInterpreter({
+    missions: MISSIONS,
+    model: values["voice-model"] === "off" ? "" : values["voice-model"],
+  });
+  const app = createApp({ feed, cameras, commands, missions, voice, controlKey, key, localOnly, localControl });
   app.on("error", (error) => {
     console.error(
       error.code === "EADDRINUSE"
@@ -166,6 +175,13 @@ async function main() {
       for (const name of hosts)
         console.log(`  Control, other devices: ${link(name, control)}`);
     console.log("Control links can move the arm. Give them only to people you trust.");
+    void voice.status().then(({ model, ready, problem }) =>
+      console.log(
+        ready
+          ? `Voice commands: known words, and ${model} through Ollama for the rest.`
+          : `Voice commands: known words only. ${model ? problem : "No model is set."}`,
+      ),
+    );
     if (!arm)
       console.log(
         controllerKey

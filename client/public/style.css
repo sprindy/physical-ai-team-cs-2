@@ -246,7 +246,7 @@ symbol .arc { stroke: var(--level); stroke-width: 3; }
 .mission-card[data-state="done"] .quiet { background: transparent; color: inherit; }
 @keyframes arrive { from { opacity: 0; scale: .96; } }
 
-.loop { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.loop { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
 .loop li { position: relative; display: grid; justify-items: center; gap: .3rem; font-size: .85rem; color: var(--muted); text-align: center; }
 .loop li + li::before { content: ""; position: absolute; top: calc(1rem - 1.5px); right: 50%; width: 100%; height: 3px; background: var(--track); }
 .loop i { position: relative; z-index: 1; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; border: 3px solid var(--track); background: var(--bench); font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -278,6 +278,14 @@ symbol .arc { stroke: var(--level); stroke-width: 3; }
 .missions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-top: .9rem; }
 .mission { display: grid; align-content: start; gap: .2rem; padding: .8rem .9rem; border-radius: 10px; text-align: left; }
 .mission[data-to="out"] { background: var(--away); }
+/* The hazard round: black on warning yellow, as on a hazard label. */
+.mission[data-feels="true"] { background: var(--warn); color: var(--on-warn); box-shadow: inset 6px 0 0 #14211c; padding-left: 1.2rem; }
+.mission-card[data-state="done"][data-level="warn"] { background: var(--warn); color: var(--on-warn); }
+.mission-card[data-state="done"][data-level="warn"] svg { fill: #14211c; stroke: var(--warn); }
+.voice { padding: .8rem 1rem; border-radius: 10px; background: var(--card); }
+.voice-form { display: flex; flex: 1 1 14rem; gap: .5rem; }
+.voice-form input { flex: 1; }
+.mic[data-listening="true"] { background: #b92b2b; animation: blink 1.2s ease-in-out infinite; }
 .mission strong { font-size: 1.08rem; font-weight: 700; }
 .mission span { font-size: .88rem; font-weight: 400; opacity: .92; }
 .check { display: flex; gap: .5rem; align-items: center; margin-top: .9rem; }

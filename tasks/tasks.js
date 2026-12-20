@@ -1,5 +1,6 @@
-// The four things the robot does. Each follows the state machine in README.md
+// The things the robot does. Each follows the state machine in README.md
 // and ends at the first doubt, leaving the arm holding where it is.
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   apart,
   apply,
@@ -14,6 +15,7 @@ import {
   turnMap,
 } from "./align.js";
 import { TaskError } from "./errors.js";
+import { classify, describe, feelProblem, loadsOf, meanLoads, readingOf } from "./feel.js";
 import { checkSetup, planStops } from "./setup.js";
 import { locate, locateBoxes, shrink, surface } from "./vision.js";
 
@@ -32,6 +34,9 @@ const DROP_GAP_MM = 3;
 const HEIGHT_OFF_MM = 5;
 const LONGEST_SHIFT_MM = 100; // The controller's limit per axis.
 const HOLDING = 0.05; // A claw open wider than this after closing has something in it.
+const SAME_BOX_MM = 25; // A box seen this close to where one was put down is that box.
+const LOAD_READINGS = 3; // The arm's load is read this many times,
+const LOAD_PAUSE_MS = 120; // this far apart, as a single reading jumps about.
 
 const opposite = { in: "out", out: "in" };
 const place = { in: "on the pad", out: "outside the pad" };
@@ -191,68 +196,79 @@ async function goOver(run, { x, y }) {
  * Sweeps until a wanted box is in view and, for a move, a clear spot has been seen
  * too. Goes over the same stops again until the time is up.
  */
-async function search(run, { zone = null, spot: spotZone = null, overview }) {
+async function search(run, { zone = null, spot: spotZone = null, overview, avoid = null }) {
   const { stops, setup, say } = run;
   const { unit } = setup.grasp;
   const isWanted = (box, boxes) =>
     (!zone || box.zone === zone) && !(spotZone && (!isWhole(box) || isCrowded(box, boxes, unit)));
   const passedOver = new Set();
   let target = null;
-  let spot = null;
+  // "other" asks for a spot across the border from whichever box is found.
+  const spots = { in: null, out: null };
+  const sides = spotZone === "other" ? ["in", "out"] : spotZone ? [spotZone] : [];
+  const side = () => (spotZone === "other" ? (target ? opposite[target.box.zone] : null) : spotZone);
+  const found = () => ({ target, spot: side() ? spots[side()] : null });
 
   async function inspect(where) {
     const seen = await look(run);
     for (const box of seen.boxes)
       if (zone && box.zone !== zone) passedOver.add(box.zone);
       else if (!isWanted(box, seen.boxes)) passedOver.add(isWhole(box) ? "crowded" : "unknown");
-    const box = seen.boxes.find((candidate) => isWanted(candidate, seen.boxes));
+    // A stop to avoid shows only boxes that were dealt with already.
+    const box = !avoid?.has(where.stop) && seen.boxes.find((candidate) => isWanted(candidate, seen.boxes));
     if (box && !target) {
       target = { ...where, box, boxes: seen.boxes };
       say(`Found a box${zone ? ` ${place[zone]}` : ""}.`);
     }
     // Only at a stop can the arm come back to exactly this view.
-    if (spotZone && spot === null && run.onStop && isClear(seen, spotZone, setup.grasp)) {
-      spot = run.at;
-      say(`Found a clear spot ${place[spotZone]}.`);
-    }
-    return target && (!spotZone || spot !== null);
+    if (run.onStop)
+      for (const clear of sides)
+        if (spots[clear] === null && isClear(seen, clear, setup.grasp)) {
+          spots[clear] = run.at;
+          say(`Found a clear spot ${place[clear]}.`);
+        }
+    return target && (!spotZone || spots[side()] !== null);
   }
+  const nothing = () =>
+    nothingFound({ zone, spotZone: side() ?? spotZone, target, passedOver, checked: Boolean(avoid?.size) });
 
   const start = await readArm(run);
   if (!spotZone && Math.abs(start.toolMm[2] - setup.grasp.workMm) <= 2 * HEIGHT_OFF_MM) {
     say("Looking from here.");
-    if (await inspect({ stop: null })) return { target, spot };
+    if (await inspect({ stop: null })) return found();
   }
   const from = azimuthOf(start.toolMm);
   const hint = directionTo(overview ?? await lookOverhead(run), zone, setup.overhead, from);
   if (hint) say("The overhead camera sees a suitable box. Starting there.");
   let first = nearestStop(stops, hint?.azimuth ?? from);
-  if (hint?.position) {
+  // A stop is avoided for what it shows, which isn't what this place shows.
+  if (hint?.position && !avoid) {
     await goToStop(run, first);
     await goOver(run, hint.position);
-    if (await inspect({ stop: first, position: hint.position })) return { target, spot };
+    if (await inspect({ stop: first, position: hint.position })) return found();
   }
   for (;;) {
     say(`Sweeping ${stops.length} places.`);
     const order = [...stops.keys()].slice(first).concat([...stops.keys()].slice(0, first).reverse());
     for (const index of order) {
-      if (performance.now() > run.deadline) throw nothingFound({ zone, spotZone, target, passedOver });
+      if (performance.now() > run.deadline) throw nothing();
       await goToStop(run, index);
-      if (await inspect({ stop: index })) return { target, spot };
+      if (await inspect({ stop: index })) return found();
     }
     // The batch inventory already identified a source. An unsuccessful
     // full sweep means we can't reach it or have nowhere to put it.
-    if (overview) throw nothingFound({ zone, spotZone, target, passedOver });
+    if (overview) throw nothing();
     first = run.at;
   }
 }
 
-function nothingFound({ zone, spotZone, target, passedOver }) {
+function nothingFound({ zone, spotZone, target, passedOver, checked = false }) {
   if (target) return new TaskError("no_spot", `Saw no clear spot ${place[spotZone]}. Nothing was picked up.`);
   const others = [
     passedOver.has("edge") && "a box on the pad's edge",
     passedOver.has("unknown") && "a box partly out of view",
     passedOver.has("crowded") && "a box too close to another to grip",
+    checked && "boxes that were already checked",
   ].filter(Boolean);
   return new TaskError(
     "not_found",
@@ -262,8 +278,12 @@ function nothingFound({ zone, spotZone, target, passedOver }) {
   );
 }
 
-/** Brings the box to where the taught one was in the picture, turned the same way. */
-async function lineUp(run, first) {
+/**
+ * Brings the box to where the taught one was in the picture, turned the same way.
+ * `felt` lists where boxes were already put down, in the arm's mm. If the box
+ * is one of those, it lines up with another `isWanted` box in view instead.
+ */
+async function lineUp(run, first, { felt = [], isWanted = () => true } = {}) {
   const { unit, view } = run.setup.grasp;
   let box = first;
   let at = centerOf(box, view);
@@ -285,6 +305,24 @@ async function lineUp(run, first) {
   await shift(run, { y: TEST_MOVE_MM });
   const alongY = (await watch(at)).moved;
   let map = learnMap(alongX, alongY, TEST_MOVE_MM);
+
+  // The test moves gave the picture's scale, and so where each box in it lies.
+  if (felt.length) {
+    const { toolMm } = await readArm(run);
+    const isFelt = (candidate) => {
+      const center = centerOf(candidate, view);
+      const away = moveFor(map, { x: view.x - center.x, y: view.y - center.y }, Infinity);
+      const where = away && { x: toolMm[0] + away.x, y: toolMm[1] + away.y };
+      return !where || felt.some((spot) => apart(spot, where) <= SAME_BOX_MM);
+    };
+    if (isFelt(box)) {
+      const { boxes } = await look(run);
+      const other = boxes.find((candidate) => isWanted(candidate, boxes) && !isFelt(candidate));
+      if (!other) throw new TaskError("felt", "Every box in view from here was already checked.");
+      box = other;
+      at = centerOf(box, view);
+    }
+  }
 
   let corrections = 0;
   let turns = 0;
@@ -328,8 +366,27 @@ async function lineUp(run, first) {
 /** The claw's height for gripping or letting go, on the pad or beside it. */
 const gripHeight = ({ gripMm, padMm }, zone) => gripMm + (zone === "in" ? padMm : 0);
 
-async function pick(run, zone) {
+/** The load on the lifting joints while the arm rests, or null if it reports none. */
+async function restingLoads(run) {
+  const samples = [];
+  for (let i = 0; i < LOAD_READINGS; i++) {
+    if (i) await sleep(LOAD_PAUSE_MS, undefined, { signal: run.signal });
+    samples.push(loadsOf(await readArm(run)));
+  }
+  return meanLoads(samples);
+}
+
+/**
+ * With `feel`, also leaves in `run.reading` how the box felt: where the claw
+ * stopped on it, and what it added to the arm's load at the working height.
+ */
+async function pick(run, zone, feel = false) {
   const { grasp } = run.setup;
+  let empty = null;
+  if (feel) {
+    await goToHeight(run, grasp.workMm);
+    empty = await restingLoads(run);
+  }
   await goToHeight(run, gripHeight(grasp, zone));
   const { outcome } = await move(run, [{ gripper: 0 }]);
   const { gripper } = await readArm(run);
@@ -338,8 +395,10 @@ async function pick(run, zone) {
     throw new TaskError("missed", "The claw closed without a box in it. Check the table, then type open.");
   }
   run.holding = true;
+  if (feel) run.stage("feel");
   await goToHeight(run, grasp.workMm);
   await checkHeld(run, gripper);
+  if (feel) run.reading = readingOf({ opening: gripper, empty, holding: await restingLoads(run) });
   return gripper;
 }
 
@@ -357,11 +416,12 @@ async function letGo(run, zone) {
   await goToHeight(run, grasp.workMm);
 }
 
-async function checkPlaced(run, zone) {
+async function checkPlaced(run, zone, back = false) {
   const { unit, view } = run.setup.grasp;
   const box = follow((await look(run)).boxes, view, view, unit);
   // Being "in" allows for a box near the edge. A placed one must be clear of it.
-  if (box?.zone !== zone || (zone === "in" && box.around.light > 0.1))
+  // One put back where it was only has to be on its own side still.
+  if (box?.zone !== zone || (!back && zone === "in" && box.around.light > 0.1))
     throw new TaskError(
       "misplaced",
       box ? `The box doesn't look fully ${place[zone]}. Check it.` : "The placed box isn't in view. Check it.",
@@ -410,6 +470,13 @@ export async function transfer(run, zone, overview) {
   stage("pick");
   say("Picking it up.");
   const grip = await pick(run, from);
+  await deliver(run, zone, spot, grip);
+  return lookOverhead(run);
+}
+
+/** Carries the held box to a clear spot seen before the pickup, and checks it landed. */
+async function deliver(run, zone, spot, grip) {
+  const { say, stage } = run;
   stage("carry");
   say(`Carrying it to the clear spot ${place[zone]}.`);
   await goToStop(run, spot);
@@ -425,7 +492,79 @@ export async function transfer(run, zone, overview) {
   await letGo(run, zone);
   stage("verify");
   await checkPlaced(run, zone);
-  return lookOverhead(run);
+}
+
+/**
+ * Picks up one box that wasn't felt yet in this session and feels whether
+ * something is inside: "hard" if so, "soft" if it is empty. `sideFor` gives the
+ * side a box of that kind belongs on. The box goes there, or back down where it
+ * was if that is its side already or `sideFor` gives none. With `judge` off the
+ * box is only felt, to teach what its kind feels like.
+ */
+export async function examine(run, { sideFor = () => null, overview, judge = true } = {}) {
+  const { say, setup, stage } = run;
+  const { unit, view } = setup.grasp;
+  if (judge && feelProblem(setup.feel)) throw new TaskError("feel", `${feelProblem(setup.feel)} Nothing moved.`);
+  await checkOpen(run);
+  let zone = null;
+  let box, spot;
+  for (;;) {
+    const isWanted = (candidate, boxes) =>
+      (!zone || candidate.zone === zone) && isWhole(candidate) && !isCrowded(candidate, boxes, unit);
+    stage("observe");
+    const seen = await search(run, { zone, spot: "other", overview, avoid: run.spent });
+    stage("align");
+    await goToStop(run, seen.target.stop);
+    const { boxes } = await look(run);
+    const nearest = boxes
+      .filter((candidate) => isWanted(candidate, boxes))
+      .sort((a, b) => apart(a, view) - apart(b, view))[0];
+    if (!nearest) throw new TaskError("lost", "The box isn't where it was seen. Nothing was picked up.");
+    say("Lining up.");
+    try {
+      box = await lineUp(run, nearest, { felt: run.felt, isWanted });
+    } catch (error) {
+      if (error.code !== "felt") throw error;
+      say("Those were checked already. Looking further.");
+      run.spent.add(seen.target.stop);
+      continue;
+    }
+    spot = seen.spot;
+    if (box.zone === seen.target.box.zone) break;
+    // It lined up with a box on the other side, whose clear spot wasn't looked for.
+    zone = box.zone;
+  }
+
+  const from = box.zone;
+  stage("pick");
+  say("Picking it up to feel it.");
+  const grip = await pick(run, from, true);
+  const { reading } = run;
+  let verdict = null;
+  let doubt = null;
+  if (judge)
+    try {
+      verdict = classify(reading, setup.feel);
+    } catch (error) {
+      doubt = error; // The box goes back down before this ends the task.
+    }
+  say(
+    verdict
+      ? `${verdict.kind === "hard" ? "Something is inside" : "It is empty"}${verdict.sure ? "" : ", though it is a close call"}: ${describe(reading)}.`
+      : `Felt it: ${describe(reading)}.`,
+  );
+  const to = (verdict && sideFor(verdict.kind)) ?? from;
+  if (to === from) {
+    stage("place");
+    say("Putting it back where it was.");
+    await letGo(run, from);
+    stage("verify");
+    await checkPlaced(run, from, true);
+  } else await deliver(run, to, spot, grip);
+  const { toolMm } = await readArm(run);
+  run.felt.push({ x: toolMm[0], y: toolMm[1] });
+  if (doubt) throw doubt;
+  return { kind: verdict?.kind ?? null, sure: verdict?.sure ?? null, reading, from, to, frame: await lookOverhead(run) };
 }
 
 async function moveOne(run, zone) {
@@ -478,6 +617,9 @@ export async function withTaskSession(
     at: null, // The stop the arm was last at,
     onStop: false, // and whether it is still exactly there.
     holding: false,
+    felt: [], // Where each box that was felt has been put down, in the arm's mm,
+    spent: new Set(), // and the stops that show only such boxes.
+    reading: null,
   };
   await readArm(run);
   if (confirm && !(await confirm(run.stops.length)))

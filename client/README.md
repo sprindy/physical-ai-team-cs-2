@@ -123,6 +123,33 @@ simulated table of [cmds/](../cmds/README.md), and the API below can start one
 there with `"mode":"simulation"`. On the real arm, grip, reach and timing are
 TBD, as for the [tasks](../tasks/README.md) the missions run.
 
+### Hazards, and commands by voice
+
+The Mission tab also offers **Contain the hazards** and **Check one box**,
+described in [`../cmds/README.md`](../cmds/README.md#hazardous-and-safe-boxes).
+Both wait until the arm has been taught an empty box and a box with something
+inside, with the two Teach buttons in the checklist. Each takes one pickup of
+the only box on the table.
+
+**Speak a command** listens for one phrase, and the field beside it takes a
+typed one: "contain the hazards", "check this box", "all boxes in", "clear the
+arena", "one box out" or "stop". Adding "simulate" runs it on the simulated
+table. A spoken command starts a mission exactly as its button would, so a real
+arm still asks for a yes on the page before it moves. "Stop" stops at once.
+Yes and no are never taken by voice.
+
+- The browser does the listening. Chrome and Edge send the sound to their
+  maker's speech service. It needs the page opened as localhost or over https.
+  Elsewhere, type the command.
+- Phrases with known words are matched in `lib/voice.mjs`. Any other phrase
+  goes to a local model through [Ollama](https://ollama.com), by default
+  `qwen3.5:4b`. Start Ollama with `ollama serve`. Choose another model with
+  `--voice-model NAME` or `VOICE_MODEL`, or `off` for known words only. The
+  model sees the phrase and the list of missions, and can only answer with
+  one of their names.
+- `POST /api/voice` with `{"text": "..."}` and the control key returns what a
+  phrase means, without starting anything.
+
 ## Watch two cameras
 
 Open the Watch link on the Live tab. Start the phone stream with the

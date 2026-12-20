@@ -11,6 +11,7 @@ import {
   missionAdvice,
   missionProgress,
 } from "./view.js";
+import { createVoiceBar } from "./voice.js";
 
 const LOOK_EVERY_MS = 3_000;
 const SEND_TIMEOUT_MS = 6_000;
@@ -135,7 +136,20 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
       "Once per table, and the first mission does it by itself. Put one box under the open jaws, so that they would close on it. The arm works out the rest in about a minute. It grips 3 cm above the table, half the height of a 6 cm box.",
     ),
   );
-  const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, learn, power, keyForm);
+  // What the arm compares every box with, to tell a full one from an empty one.
+  const teachEmpty = el("button", { type: "button", class: "quiet" }, "Teach an empty box");
+  const teachFull = el("button", { type: "button", class: "quiet" }, "Teach a box with something inside");
+  const teach = el(
+    "div",
+    { class: "learn" },
+    el("div", { class: "row" }, teachEmpty, teachFull),
+    el(
+      "p",
+      { class: "hint" },
+      "Once per kind of box. Leave only that box on the table, within the arm's sweep. The arm picks it up, notes where the claw stopped on it and how much load it added, and puts it back.",
+    ),
+  );
+  const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, learn, teach, power, keyForm);
   const launcher = el(
     "div",
     { class: "launcher" },
@@ -151,7 +165,8 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   const logTitle = el("h2", {}, "Mission log");
   const earlier = el("ol", { class: "activity" });
   const earlierTitle = el("h2", {}, "Earlier missions");
-  container.append(card, loop, tally, ask, stopBar, problem, launcher, logTitle, log, earlierTitle, earlier);
+  const voice = createVoiceBar({ obey });
+  container.append(card, loop, tally, ask, stopBar, problem, voice.node, launcher, logTitle, log, earlierTitle, earlier);
 
   const isActive = () => ["starting", "waiting", "running"].includes(mission.state);
   const canSend = () => Boolean(control?.canSend);
@@ -186,12 +201,13 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     void look();
   }
 
-  const start = (name, confirmDrops = askDrop) =>
+  const start = (name, confirmDrops = askDrop, mode = "live") =>
     send({
       action: "start",
       mission: name,
-      mode: "live",
-      askDrop: confirmDrops,
+      mode,
+      // A rehearsal asks nothing, as nothing can go wrong on the simulated table.
+      askDrop: mode === "live" && confirmDrops,
       park: parkAfter,
       pad: Number(padField.value),
       sweep: Number(sweepField.value),
@@ -208,7 +224,26 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   });
   yes.addEventListener("click", () => void answer(true));
   no.addEventListener("click", () => void answer(false));
-  again.addEventListener("click", () => void start(mission.name, mission.askDrop));
+  again.addEventListener("click", () => void start(mission.name, mission.askDrop, mission.mode));
+
+  /** Carries out what the dashboard made of a spoken or typed phrase, and says what it did. */
+  async function obey({ action, mission: name, mode, by, note }) {
+    if (action === "stop") {
+      if (!isActive()) return "Nothing is running.";
+      stop.click();
+      return "Stopping.";
+    }
+    const offered = control?.missions.find((known) => known.name === name);
+    if (action !== "start" || !offered) return note || "No command in that.";
+    if (isActive()) return "A mission is running. Say stop first.";
+    const blocked = describeLaunch(control, offered, mode);
+    if (blocked) return `${offered.title} can't start. ${blocked}`;
+    await start(name, askDrop, mode);
+    if (problem.textContent) return `${offered.title} didn't start.`;
+    return `Starting: ${offered.title}${mode === "simulation" ? ", as a simulation" : ""}.${
+      by === "model" ? " The local model worked that out." : ""
+    }`;
+  }
   clear.addEventListener("click", () => void send({ action: "dismiss" }));
   dropBox.addEventListener("change", () => {
     askDrop = dropBox.checked;
@@ -217,6 +252,8 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     parkAfter = parkBox.checked;
   });
   learnButton.addEventListener("click", () => void start("learn"));
+  teachEmpty.addEventListener("click", () => void start("feel-empty"));
+  teachFull.addEventListener("click", () => void start("feel-full"));
   // Turning the motors on or parking can take a minute, so this waits longer.
   async function switchMotors(action) {
     if (sending) return;
@@ -253,7 +290,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   const showCards = createList(cards, (offered) => {
     const button = el(
       "button",
-      { type: "button", class: "mission", "data-to": offered.to },
+      { type: "button", class: "mission", "data-to": offered.to ?? "", "data-feels": Boolean(offered.feels) },
       el("strong", {}, offered.title),
       el("span", {}, offered.detail),
     );
@@ -283,7 +320,10 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   }));
   const showEarlier = createList(earlier, (entry) => {
     const where = entry.mode === "simulation" ? "Simulation, " : "";
-    const outcome = `${where}${ENDINGS[entry.state]}, ${entry.moved} moved`.replace(/^./, (c) => c.toUpperCase());
+    const outcome = `${where}${ENDINGS[entry.state]}, ${entry.moved} ${entry.feels ? "checked" : "moved"}`.replace(
+      /^./,
+      (c) => c.toUpperCase(),
+    );
     const node = el(
       "li",
       { "data-state": entry.state === "done" ? "done" : "failed" },
@@ -312,7 +352,11 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   function renderLoop() {
     const at = steps.findIndex(({ id }) => id === mission.stage);
     const halted = ["failed", "stopped"].includes(mission.state);
-    steps.forEach(({ node }, index) => {
+    // The step for feeling a box shows only in a mission that does.
+    const shown = steps.filter(({ id }) => id !== "feel" || mission.feels);
+    steps.forEach(({ id, node }, index) => {
+      node.hidden = !shown.some((step) => step.id === id);
+      setText(node.firstChild, String(shown.findIndex((step) => step.id === id) + 1));
       node.dataset.step =
         mission.state === "done" || mission.stage === "park" || (at >= 0 && index < at)
           ? "done"
@@ -322,7 +366,10 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     });
     const progress = missionProgress(mission);
     meter.style.width = `${(progress?.share ?? 0) * 100}%`;
-    setText(moved, progress ? `${progress.moved} of ${progress.goal} moved` : "Counting the boxes");
+    setText(
+      moved,
+      progress ? `${progress.moved} of ${progress.goal} ${mission.feels ? "checked" : "moved"}` : "Counting the boxes",
+    );
     const counts = mission.progress?.counts;
     inside.hidden = outside.hidden = !counts;
     setText(inside, `On the arena ${counts?.in ?? 0}`);
@@ -348,6 +395,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     container.dataset.state = mission.state;
     renderCard(active, ended);
     loop.hidden = tally.hidden = mission.state === "idle" || mission.name === "learn";
+    voice.node.hidden = !canSend();
     if (mission.state !== "idle") renderLoop();
 
     ask.hidden = !mission.prompt;
@@ -375,15 +423,18 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     const listed = [...(control?.live.checks ?? [])].sort((a, b) => a.ok - b.ok);
     const missing = listed.filter(({ ok }) => !ok);
     const blocking = missing.filter(({ needs }) => needs === "all");
+    const unfelt = missing.some(({ needs }) => needs === "feel");
     checklist.hidden = !control;
     checklist.dataset.level = blocking.length ? "warn" : missing.length ? "idle" : "good";
     setText(
       checksTitle,
       blocking.length
         ? "The arm can't start a mission yet"
-        : missing.length
+        : missing.some(({ needs }) => needs === "batch")
           ? "Ready for one box at a time"
-          : "The arm is ready",
+          : unfelt
+            ? "Ready to move boxes. Teach it both kinds of box to sort them"
+            : "The arm is ready",
     );
     showChecks(listed, ({ id }) => id);
     // Learning needs everything a mission needs, except what it is about to learn.
@@ -393,6 +444,11 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     setText(learnButton, known ? "Learn again" : "Learn from a box");
     learnButton.classList.toggle("quiet", known);
     learnButton.disabled = sending || blocking.some(({ id }) => id !== "setup");
+    // Feeling a box needs the grip, so that is learned first.
+    teach.hidden = !canSend() || !known;
+    teachEmpty.disabled = teachFull.disabled = sending || blocking.length > 0;
+    teachEmpty.classList.toggle("quiet", !unfelt);
+    teachFull.classList.toggle("quiet", !unfelt);
     const motors = control?.power?.state;
     power.hidden = !canSend() || !control?.power?.can || !Object.hasOwn(POWER_NOTES, motors ?? "");
     powerButton.hidden = motors === "ready";

@@ -19,6 +19,34 @@ for offline tests, including both directions in the same scene. The simulator
 uses synthetic images and the real detector. Physical reach, contact forces,
 camera placement and grip reliability remain TBD.
 
+## Hazardous and safe boxes
+
+The round this table plays: a box with something inside is hazardous and
+belongs on the arena. An empty one is safe and stays outside.
+
+| Command | What it does |
+| --- | --- |
+| `hazards-in` | Feels every box once. Hazardous ones go onto the arena, safe ones off it. A box already on its side is put back down where it was |
+| `box-check` | Picks one box up, says which kind it is and puts it back |
+| `feel-empty`, `feel-full` | Teach how each kind feels, from the only box on the table. Run both once per table, live. `hazards-in` and `box-check` refuse to start without them |
+
+The arm tells the kinds apart by feel (`../tasks/feel.js`). While it holds a
+box at the working height it reads where the claw stopped on it, and how much
+the load on the shoulder, elbow and wrist motors rose compared with the empty
+claw. RUA derives that load from each motor's current. It reports none for the
+claw's own motor, so the claw's stopping point stands in for squeeze pressure.
+A box counts as hazardous when it reads nearer the taught full box than the
+taught empty one, and a tie counts as hazardous. Only readings that differ
+between the two taught boxes are used: at least 4% of the claw's travel, or
+1.5% of rated load.
+
+`hazards-in` never feels a box twice. It remembers where it put each one down,
+in the arm's own millimetres, and passes over a box it sees there.
+
+**TBD on the real arm:** how far apart an empty and a full carton read, and
+whether the load reading is steady enough to use. The simulated numbers are
+made up. `box-check` prints each reading, so try it on both kinds first.
+
 ## How the loop stops
 
 [commands.js](commands.js) checks the overhead view before the first move and

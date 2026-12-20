@@ -1,6 +1,8 @@
 // A simulated table, pad, cartons and arm. The arm camera's pictures are drawn
 // from where the claw is, so tasks run against the real detector. It ignores
 // perspective, lighting, reach and contact forces, which only the robot can show.
+// A box marked `hard` has something inside: the claw stops wider on it and the
+// arm's lifting joints carry more. The numbers are made up, not measured.
 import { viewOf } from "../align.js";
 import { TaskError } from "../errors.js";
 import { locateBoxes } from "../vision.js";
@@ -12,6 +14,8 @@ const SCALE = 1.4; // Pixels per mm from the working height.
 const UNIT = 0.8 * 50 * SCALE;
 const CARTON = { length: 75, width: 50 };
 const PAD = { x0: 160, x1: 360, y0: -110, y1: 110 };
+const LIFTING = ["shoulder_lift", "elbow_flex", "wrist_flex"];
+const FEEL = { soft: { opening: 0.4, load: 1.2 }, hard: { opening: 0.5, load: 9 } };
 const radians = (degrees) => (degrees * Math.PI) / 180;
 
 export const onPad = ({ x, y }) => x > PAD.x0 && x < PAD.x1 && y > PAD.y0 && y < PAD.y1;
@@ -102,7 +106,7 @@ export function createWorld({ boxes = [], phone = false, start = {} } = {}) {
         if (box && !world.slippery) {
           held = box;
           held.twist = box.angle - facing;
-          gripper = 0.4;
+          gripper = FEEL[box.hard ? "hard" : "soft"].opening;
           return "contact";
         }
       }
@@ -117,7 +121,12 @@ export function createWorld({ boxes = [], phone = false, start = {} } = {}) {
         state: "ready",
         gripper,
         toolMm: [tool.x, tool.y, tool.z],
-        joints: Object.entries(joints).map(([name, angle]) => ({ name, angle })),
+        joints: Object.entries(joints).map(([name, angle]) => ({
+          name,
+          angle,
+          // Percent of rated load: the arm's own weight, and a third of the box's on each.
+          effort: LIFTING.includes(name) ? 4 + (held ? FEEL[held.hard ? "hard" : "soft"].load / 3 : 0) : 0,
+        })),
       };
     },
     async move(list) {
@@ -184,6 +193,7 @@ export function taught(angles = [-60, 60]) {
       view: viewOf(box),
     },
     look: angles.map(at),
+    feel: structuredClone(FEEL),
     // The base is 210 mm left of the picture's middle, which is 168 pixels.
     overhead: { base: { x: 0.5, y: (200 + 168) / 400 }, padAzimuth: 0 },
   };

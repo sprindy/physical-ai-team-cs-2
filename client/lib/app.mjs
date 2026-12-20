@@ -19,13 +19,14 @@ const FILES = {
   "/object-detection/tracking.js": ["../../object-detection/tracking.js", "text/javascript; charset=utf-8"],
   "/object-detection/scene.js": ["../../object-detection/scene.js", "text/javascript; charset=utf-8"],
   "/view.js": ["view.js", "text/javascript; charset=utf-8"],
+  "/voice.js": ["voice.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
   "/icon.svg": ["icon.svg", "image/svg+xml"],
 };
 const PUBLIC = new URL("../public/", import.meta.url);
 const MAX_UNSENT_BYTES = 64 * 1024;
 const MAX_COMMAND_BYTES = 2 * 1024;
-const POSTS = ["/api/commands", "/api/mission"];
+const POSTS = ["/api/commands", "/api/mission", "/api/voice"];
 
 const digest = (text) => createHash("sha256").update(text).digest();
 const sameKey = (given, wanted) => timingSafeEqual(digest(given), digest(wanted));
@@ -40,12 +41,16 @@ const sameKey = (given, wanted) => timingSafeEqual(digest(given), digest(wanted)
  * key, since the key changes at each start and whoever sits here started it.
  * Another website still can't use that: it can't send the header, and through
  * DNS rebinding it would send its own host name.
+ *
+ * `voice` works out which mission a spoken or typed phrase asks for. It starts
+ * nothing: the page does that, as it would after a click.
  */
 export function createApp({
   feed,
   cameras,
   commands,
   missions = null,
+  voice = null,
   controlKey,
   key = null,
   localOnly = false,
@@ -179,6 +184,12 @@ export function createApp({
     }
   }
 
+  async function hear(request, response) {
+    const wanted = await readBody(request, response);
+    if (!wanted) return;
+    sendJson(response, 200, await voice.interpret(wanted.text));
+  }
+
   async function runCommand(request, response) {
     const wanted = await readBody(request, response);
     if (!wanted) return;
@@ -256,6 +267,8 @@ export function createApp({
             ...(await missions.list()),
             canSend: canSend(request),
           });
+    if (voice && url.pathname === "/api/voice" && request.method === "POST")
+      return hear(request, response);
     const simulated = /^\/api\/mission\/frames\/([^/]+)$/.exec(url.pathname)?.[1];
     if (missions && simulated)
       return sendSimulatedFrame(decodeURIComponent(simulated), url, response);

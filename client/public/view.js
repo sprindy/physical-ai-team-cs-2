@@ -318,6 +318,8 @@ export const MISSION_STAGES = [
   ["observe", "Look", "Looking for"],
   ["align", "Line up", "Lining up with"],
   ["pick", "Pick", "Picking up"],
+  // Only a mission that tells boxes apart by how they feel has this step.
+  ["feel", "Feel", "Feeling"],
   ["carry", "Carry", "Carrying"],
   ["place", "Place", "Putting down"],
   ["verify", "Verify", "Checking"],
@@ -325,6 +327,14 @@ export const MISSION_STAGES = [
 
 const SIDE = { in: "on the arena", out: "off the arena" };
 const boxes = (count) => (count === 1 ? "1 box" : `${count} boxes`);
+const KINDS = { soft: "an empty box", hard: "a box with something inside" };
+
+/** How a box felt in the claw, as the arm measured it. */
+export function feelWords(reading) {
+  if (!reading) return "no reading";
+  const claw = `the claw stopped ${Math.round(reading.opening * 100)}% open`;
+  return Number.isFinite(reading.load) ? `${claw} and the lifting load rose by ${reading.load}%` : claw;
+}
 
 /** Minutes and seconds, as on a stopwatch. */
 export function formatDuration(milliseconds) {
@@ -391,6 +401,31 @@ export function describeMission(mission) {
           title: "Learned",
           detail: `The arm knows its grip height and ${mission.result.places} places to look from. Missions can start.${rest}`,
         };
+      if (mission.teaches)
+        return {
+          level: "good",
+          title: "Taught",
+          detail: `The arm knows how ${KINDS[mission.teaches]} feels: ${feelWords(mission.result.reading)}.${rest}`,
+        };
+      if (mission.feels && !mission.batch) {
+        const hazard = mission.result.kind === "hard";
+        const close = mission.result.sure === false ? ", though it was a close call" : "";
+        return {
+          level: hazard ? "warn" : "good",
+          title: hazard ? "Hazardous" : "Safe",
+          detail: `${hazard ? "Something is inside this box" : "This box is empty"}${close}: ${feelWords(mission.result.reading)}. It is back where it was.${rest}`,
+        };
+      }
+      if (mission.feels) {
+        const { total, hazards, safe, moved } = mission.result;
+        return {
+          level: "good",
+          title: "Hazards contained",
+          detail: `Felt ${boxes(total)}: ${hazards} hazardous, now on the arena, and ${safe} safe, outside it. ${
+            moved ? `${boxes(moved)} had to move.` : "None had to move."
+          }${rest}`,
+        };
+      }
       const { moved, total, to } = mission.result;
       const where = SIDE[to];
       const detail = !mission.batch
@@ -408,7 +443,8 @@ export function describeMission(mission) {
       return {
         level: "idle",
         title: "Ready for a mission",
-        detail: "Choose what the arm should do with the boxes.",
+        detail:
+          "A box with something inside is hazardous and belongs on the arena. An empty one is safe and stays outside. Choose what the arm should do, or say it.",
       };
   }
 }
@@ -435,6 +471,7 @@ const NEXT = {
   limited: "RUA cut a move short. Check the arm's reach and the taught poses before starting again.",
   refused: "RUA refused a move. Check the arm's reach and the taught poses before starting again.",
   setup: "Teach the station first, as described in tasks/README.md.",
+  feel: "Teach the arm an empty box and one with something inside, with the Teach buttons on this tab, then start again.",
   forbidden: "Nothing moved. Restart the dashboard with CONTROLLER_KEY set to the controller's control key.",
   wrong_mode: "Restart the controller with npm run live.",
   power:
@@ -464,7 +501,7 @@ export function missionAdvice({ state, mode, error, stop, parked }) {
 }
 
 /** The question a mission is waiting on, and what each answer does. */
-export function describePrompt({ kind, counts, stops, zone, sweep }, { mode }) {
+export function describePrompt({ kind, counts, stops, zone, sweep }, { mode, feels, teaches }) {
   if (kind === "claw")
     return {
       title: "Open the claw?",
@@ -490,7 +527,11 @@ export function describePrompt({ kind, counts, stops, zone, sweep }, { mode }) {
     };
   const seen = counts
     ? `The overhead camera counts ${counts.in} on the arena and ${counts.out} outside, which must be every box on the table.`
-    : "The arm will move one box.";
+    : teaches
+      ? `The arm will pick up the box it finds, feel it and put it back. The only box on the table has to be ${KINDS[teaches]}.`
+      : feels
+        ? "The arm will pick one box up to feel it, and put it back."
+        : "The arm will move one box.";
   return {
     title: "Start moving?",
     text: `${seen} First the claw opens and the arm goes to its start position. Then it sweeps up to ${stops} places, so keep its path clear and someone at the power cutoff.`,
@@ -505,7 +546,8 @@ export function describeLaunch(control, mission, mode) {
   if (!control.canSend)
     return "This page can only watch. To run a mission, open the dashboard on the computer that runs it, or use the control link it printed when it started. That link changes at each start.";
   const failing = control.live.checks.find(
-    ({ ok, needs }) => !ok && (needs === "all" || (needs === "batch" && mission.batch)),
+    ({ ok, needs }) =>
+      !ok && (needs === "all" || (needs === "batch" && mission.batch) || (needs === "feel" && mission.feels)),
   );
   if (!control.simulation) return failing?.detail ?? "The task code didn't load.";
   if (mode === "live" && failing) return `${failing.label}: ${failing.detail}`;

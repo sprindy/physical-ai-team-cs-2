@@ -1,0 +1,51 @@
+{
+  "look": [
+    {
+      "joints": {
+        "shoulder_pan": 43.9,
+        "shoulder_lift": -66.3,
+        "elbow_flex": 38.8,
+        "wrist_flex": 78.1,
+        "wrist_roll": -81.7
+      },
+      "azimuth": -35.7
+    },
+    {
+      "joints": {
+        "shoulder_pan": -45.6,
+        "shoulder_lift": -66.3,
+        "elbow_flex": 38.8,
+        "wrist_flex": 78.1,
+        "wrist_roll": -81.9
+      },
+      "azimuth": 37.5
+    }
+  ],
+  "grasp": {
+    "gripMm": 30,
+    "workMm": 125.1,
+    "padMm": 8,
+    "unit": 38.4,
+    "picture": {
+      "width": 320,
+      "height": 240
+    },
+    "view": {
+      "x": 210.2480037256326,
+      "y": 79.95546135302352,
+      "angle": 1.7046535998562733,
+      "length": 65.28,
+      "width": 48.427435707637386,
+      "offset": 34.686281574711344
+    }
+  },
+  "start": {
+    "joints": {
+      "shoulder_pan": -0.8,
+      "shoulder_lift": -66.3,
+      "elbow_flex": 38.8,
+      "wrist_flex": 78.1,
+      "wrist_roll": -81.8
+    }
+  }
+}
