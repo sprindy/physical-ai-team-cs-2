@@ -1,13 +1,43 @@
 import { createConnection, createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
+import { rm } from "node:fs/promises";
 
 // Separate destinations keep a dry-run sender from ever reaching a live arm.
 export function address(live: boolean) {
   return fileURLToPath(new URL(live ? "../.rua-live.sock" : "../.rua-dry.sock", import.meta.url));
 }
 
+// Send a phrase on its own, or with a time after which it must not run. Without
+// one, a phrase sent to a suspended controller would move the arm on wake-up.
+export type Request = string | { command: string; expires: number };
 export type Reply = { ok: true; result: unknown } | { ok: false; error: string };
+
+function readRequest(line: string): string {
+  const request: unknown = JSON.parse(line);
+  const { command, expires } =
+    typeof request === "object" && request !== null
+      ? (request as { command?: unknown; expires?: unknown })
+      : { command: request, expires: Infinity };
+  if (typeof command !== "string" || command.length > 256 || /[\n\r]/.test(command))
+    throw new Error("Send one short phrase.");
+  if (typeof expires !== "number") throw new Error("Expires must be a time in milliseconds.");
+  if (Date.now() > expires) throw new Error("This arrived too late, so it was not run.");
+  return command;
+}
+
+// A crash leaves the socket file behind. That blocks the next start, and tells a
+// dashboard the arm may need attention. Remove it only if nothing is listening.
+export async function removeAbandoned(path: string) {
+  const abandoned = await new Promise<boolean>((resolve) => {
+    const probe = createConnection(path, () => {
+      probe.destroy();
+      resolve(false);
+    });
+    probe.once("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ECONNREFUSED"));
+  });
+  if (abandoned) await rm(path, { force: true });
+}
 
 export async function listen(path: string, execute: (text: string) => Promise<unknown>) {
   const peers = new Set<Socket>();
@@ -27,16 +57,14 @@ export async function listen(path: string, execute: (text: string) => Promise<un
       const reply = (value: Reply) => socket.end(JSON.stringify(value) + "\n");
       void (async () => {
         try {
-          const text: unknown = JSON.parse(line);
-          if (typeof text !== "string" || text.length > 256 || /[\n\r]/.test(text))
-            throw new Error("Send one short phrase.");
-          reply({ ok: true, result: await execute(text) });
+          reply({ ok: true, result: await execute(readRequest(line)) });
         } catch (error) {
           reply({ ok: false, error: String(error) });
         }
       })();
     });
   });
+  await removeAbandoned(path);
   const old = process.umask(0o077);
   try {
     server.listen(path);
@@ -50,7 +78,7 @@ export async function listen(path: string, execute: (text: string) => Promise<un
   };
 }
 
-export function send(path: string, phrase: string): Promise<Reply> {
+export function send(path: string, phrase: Request): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const socket = createConnection(path);
     socket.setTimeout(135000, () =>

@@ -1,8 +1,12 @@
 import { execFile } from "node:child_process";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { promisify } from "node:util";
 import { createRuaApi, parseRobotSelection, type RobotSchemaType } from "hebbian-rua";
 import { LiveArm } from "./live.ts";
 import type { Limits } from "./motion.ts";
+
+// Node gives each address 250 ms to connect, which crowded Wi-Fi often misses.
+setDefaultAutoSelectFamilyAttemptTimeout(2000);
 
 // Fetch credentials privately once per login lifetime, outside the motion loop.
 function savedLogin(url: string) {

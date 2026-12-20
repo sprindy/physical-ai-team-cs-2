@@ -36,10 +36,7 @@ async function main() {
       port: { type: "string", default: process.env.PORT || "8795" },
       host: { type: "string", default: process.env.HOST || "0.0.0.0" },
       key: { type: "string", default: process.env.VIEW_KEY },
-      "control-key": {
-        type: "string",
-        default: process.env.CONTROL_KEY || randomBytes(12).toString("base64url"),
-      },
+      "control-key": { type: "string", default: process.env.CONTROL_KEY },
       controller: {
         type: "string",
         default: fileURLToPath(new URL("../controller", import.meta.url)),
@@ -57,7 +54,9 @@ async function main() {
   const feed = createRobotFeed({ api, robot });
   const cameras = createCameraHub({ api, root: feed.root });
   const { host, key } = values;
-  const controlKey = values["control-key"];
+  // An empty key, as from an unset shell variable, would let everyone in.
+  const controlKey =
+    values["control-key"] || randomBytes(12).toString("base64url");
   const localOnly = isLoopback(host);
   const commands = createCommands({ directory: values.controller });
 

@@ -118,6 +118,13 @@ export class LiveArm {
     return Boolean(this.busy || this.stopping);
   }
 
+  /** Whether a command would be accepted now, and if not, why. */
+  get state(): "ready" | "busy" | "paused" | "off" {
+    if (this.occupied) return "busy";
+    if (!this.powered) return "off";
+    return this.paused ? "paused" : "ready";
+  }
+
   private ensureOwner() {
     const s = this.session;
     if (

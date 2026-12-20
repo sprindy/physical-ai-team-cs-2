@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCommands } from "../src/commands.ts";
+import { commands, describe, listCommands, parseCommands } from "../src/commands.ts";
 import { Controller } from "../src/controller.ts";
 import { plan, speedLimits } from "../src/motion.ts";
 import { address, listen, send } from "../src/socket.ts";
@@ -89,6 +90,38 @@ test("wave uses only the named wrist joint, never the jaw", () => {
   assert.throws(() => plan(parseCommands("wave"), state, -1, speed));
 });
 
+test("every listed command works as a dashboard would send it", () => {
+  for (const { name, input } of listCommands()) {
+    const phrases = input
+      ? [input.min, input.max, input.default].map((value) => `${name} ${value} ${input.unit}`)
+      : [name];
+    for (const phrase of phrases) assert.ok(parseCommands(phrase).length > 0, phrase);
+    if (input)
+      for (const value of [input.min - 1, input.max + 1])
+        assert.throws(() => parseCommands(`${name} ${value} ${input.unit}`));
+  }
+  assert.equal(new Set(commands.map((c) => c.name)).size, commands.length);
+});
+
+test("commands are listed as data, with whether they would run", async () => {
+  const listing = (await new Controller(speed).command("commands", true)) as {
+    state: string;
+    commands: ReturnType<typeof listCommands>;
+    example: string;
+  };
+  assert.equal(listing.state, "ready");
+  assert.deepEqual(
+    listing.commands.map((c) => c.name),
+    ["open", "close", "cycle", "lift", "wave"],
+  );
+  assert.deepEqual(listing.commands[3], {
+    name: "lift",
+    description: "Goes straight up, then back down.",
+    input: { min: 5, max: 30, default: 30, unit: "mm" },
+  });
+  assert.equal(describe(parseCommands(listing.example)), "close then open then lift 20 mm");
+});
+
 test("a model can only suggest supported actions, with no execution", async (t) => {
   const c = new Controller(speed, undefined, "test-model");
   let actions = ["close", "open"];
@@ -132,4 +165,41 @@ test("local sender is separated by mode and cannot enable, resume or power down"
   assert.equal((reply.result as { actions: string }).actions, "close then open");
   for (const cmd of ["enable", "resume", "park", "release supported", "quit", "open\nclose"])
     assert.equal((await send(path, cmd)).ok, false);
+});
+
+test("a command that arrives too late is not run", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cs2-"));
+  const path = join(dir, "cmd.sock");
+  const ran: string[] = [];
+  const close = await listen(path, async (text) => ran.push(text));
+  t.after(async () => {
+    close();
+    await rmdir(dir);
+  });
+  const late = await send(path, { command: "wave", expires: Date.now() - 1 });
+  assert(!late.ok);
+  assert.match(late.error, /too late/);
+  assert.equal((await send(path, { command: "open", expires: Date.now() + 5000 })).ok, true);
+  assert.equal((await send(path, { command: "close" } as never)).ok, false);
+  assert.deepEqual(ran, ["open"]);
+});
+
+test("a crashed controller does not block the next one, a running one does", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cs2-"));
+  const path = join(dir, "cmd.sock");
+  const crashed = spawn(process.execPath, [
+    "-e",
+    `require("node:net").createServer().listen(${JSON.stringify(path)}, () => console.log("up"))`,
+  ]);
+  await once(crashed.stdout, "data");
+  await assert.rejects(listen(path, async () => "second"), /EADDRINUSE/);
+  crashed.kill("SIGKILL");
+  await once(crashed, "exit");
+  assert.ok(await stat(path));
+  const close = await listen(path, async () => "recovered");
+  t.after(async () => {
+    close();
+    await rmdir(dir);
+  });
+  assert.deepEqual(await send(path, "status"), { ok: true, result: "recovered" });
 });

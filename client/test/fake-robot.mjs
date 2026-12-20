@@ -120,7 +120,7 @@ export async function startFakeRobot() {
         ],
       });
     if (path === `/model/${ARM}/robot.urdf`) return response.end(URDF);
-    if (path === `/cameras/${CAMERA}`) {
+    if (path === `/cameras/${CAMERA}` || path === "/cameras/overhead") {
       robot.cameraInFlight++;
       robot.mostCamerasInFlight = Math.max(
         robot.mostCamerasInFlight,

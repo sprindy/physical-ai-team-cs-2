@@ -26,32 +26,47 @@ block traffic between devices.
 
 Run `node server.mjs --help` for options, such as picking one of several robots.
 
+## Watch two cameras
+
+Open the Watch link on the Readings tab. Start the phone stream with the
+label `overhead` using the [RUA phone setup](https://github.com/Hebbian-Robotics/rua/blob/main/docs/cameras.md#add-a-phone).
+Keep the phone unlocked. The dashboard discovers camera changes every five
+seconds. On wide screens, the iPhone view sits beside a rotating 3D reference of the
+five cartons. Drag the model or use Rotate to change the viewing angle.
+Reset restores the initial view. The gold carton is the one lying on its side
+in the reference photo. Positions are illustrative and do not track the live
+camera or provide robot coordinates. The wrist view and other cameras appear
+below. Panels stack on phones.
+
+Each view requests a JPEG about once a second. Live means the dashboard has
+received a recent frame. The two views are not synchronized. A stalled feed
+dims after four seconds. If a camera disappears from RUA its panel is removed
+until it returns. Two upstream requests can run concurrently, shared by all
+viewers. Opening the Watch link does not start a robot control session.
+
 ## Send commands
 
 The Commands tab talks to the team's [arm controller](../controller), which must
-be running on the same computer with `--socket`. Start it in practice mode first:
+be running on the same computer with `--socket`. The controller needs Node.js 24
+or newer. Start it in practice mode first:
 
 ```sh
 cd controller
+npm ci
 npm start -- --socket
 ```
 
 The tab then says **Practice**, and nothing moves. For the real arm, follow the
-controller's README to start it with `--live --socket` and type `enable` in its
-terminal. Someone has to supervise the arm beside the power cutoff. Turning the
-motors on or off, parking and resuming stay in that terminal.
+[controller's README](../controller/README.md#operate-robot17) to start it with
+`npm run live` and type `enable` in its terminal. Someone has to supervise the
+arm beside the power cutoff. Turning the motors on or off, parking and resuming
+stay in that terminal.
 
-### Add a command
+**Stop the arm** stops moves sent through the controller. If it isn't confirmed, use
+the power cutoff.
 
-Add it to the controller and list it on the `Motion` line of its `help` text.
-Restart the controller and the button appears. Nothing changes here.
-
-| In the help text | In the tab |
-| --- | --- |
-| `wave` | A button |
-| `lift [5–30 mm]` | A button with a number field, sent as `lift 20 mm` |
-| `say [text]` | A button with a text field |
-| A sentence starting `Wave …` | The description under that button |
+The buttons come from the controller, so [add new commands there](../controller/README.md#add-a-command).
+Nothing changes here.
 
 ### Use it as an API
 
@@ -62,11 +77,16 @@ curl http://localhost:8795/api/commands -H 'x-control-key: KEY' \
   --json '{"command":"lift 20 mm","mode":"dry"}'
 ```
 
-`GET` lists the commands and whether the controller is in `live` or `dry`
-(practice) mode. `POST` answers straight away. Follow the result in the
-`activity` events of `/api/live`. `mode` must match the running controller, so a
-practice command can't move the real arm. `stop` needs no mode. Send your own
-`id` to make a retry safe: each `id` runs once.
+`GET` lists the commands, the `mode` (`live`, or `dry` for practice) and whether the
+controller is `ready`. `POST` answers straight away. Follow the result in the
+`activity` events of `/api/live`.
+
+| Field | Meaning |
+| --- | --- |
+| `command` | What to run, as you would type it in the controller |
+| `mode` | Must match the running controller, so a practice command can't move the real arm. Optional for `stop` |
+| `id` | Optional. Repeating a request with the same `id` doesn't run it again |
+| `expires` | Optional. The latest time a move may start, based on `now` from `GET`. Use it on unreliable networks |
 
 ## Who can see it
 

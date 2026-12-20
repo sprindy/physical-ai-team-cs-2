@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { projectArm, projectJob } from "../lib/project.mjs";
 import {
+  cameraViews,
+  projectBoxes,
   describeArm,
   describeControl,
   describeJob,
@@ -112,15 +114,41 @@ test("jobs report their progress or why they stopped", () => {
 
 test("the Commands tab says whether the real arm can move", () => {
   const text = (control) => describeControl(control).text;
-  assert.match(text({ mode: "live", canSend: true }), /^Live\. .*real arm/);
-  assert.match(text({ mode: "dry", canSend: true }), /nothing moves/);
+  const live = (state) => text({ mode: "live", state, canSend: true });
+  assert.match(live("ready"), /^Live\. .*real arm/);
+  assert.match(live("off"), /isn't enabled/);
+  assert.match(live("paused"), /type resume/);
+  assert.match(live("silent"), /power cutoff/);
+  assert.match(text({ mode: "dry", state: "ready", canSend: true }), /nothing moves/);
   assert.match(text({ mode: "live", canSend: false }), /control link/);
   assert.match(text({ mode: null, canSend: true }), /isn't running/);
 });
 
 test("a command is sent with its value and unit, or on its own", () => {
-  const lift = { name: "lift", input: { hint: "5\u201330 mm", min: 5, max: 30, unit: "mm" } };
+  const lift = { name: "lift", input: { min: 5, max: 30, default: 30, unit: "mm" } };
   assert.equal(phraseFor(lift, "20"), "lift 20 mm");
-  assert.equal(phraseFor(lift, ""), "lift");
   assert.equal(phraseFor({ name: "open", input: null }, ""), "open");
+});
+
+test("overhead and wrist lead the camera grid regardless of connection order", () => {
+  const cameras = [
+    { name: "side" },
+    { name: "host5_arm17_wrist", available: true },
+    { name: "overhead", available: false },
+  ];
+  assert.deepEqual(cameraViews(cameras), [cameras[2], cameras[1], cameras[0]]);
+  assert.deepEqual(cameraViews(cameras.slice(0, 2)), [cameras[1], cameras[0]]);
+  assert.deepEqual(cameraViews([]), []);
+});
+
+test("the five reference cartons stay in frame through a full orbit", () => {
+  for (let angle = -180; angle <= 180; angle += 5) {
+    const { boxes } = projectBoxes(angle);
+    assert.equal(boxes.length, 5);
+    assert.deepEqual(boxes.filter((box) => box.flat).map((box) => box.id), [5]);
+    for (const box of boxes) {
+      for (const [x, y] of [...box.base, ...box.top])
+        assert.ok(x > 0 && x < 1000 && y > 0 && y < 680);
+    }
+  }
 });

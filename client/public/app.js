@@ -1,6 +1,8 @@
 import { createCommandPanel } from "./commands.js";
 import { api, controlKey, createList, el, setText } from "./dom.js";
 import {
+  cameraViews,
+  projectBoxes,
   describeArm,
   describeJob,
   describeLink,
@@ -41,15 +43,25 @@ function createVerdict() {
   };
 }
 
-function createCamera({ name }) {
+function createCamera({ name, available }) {
+  const label = name === "overhead" ? "iPhone · Overhead" :
+    /(^|_)wrist$/.test(name) ? "Wrist" : humanize(name);
+  const caption = el("strong", {}, label);
+  const badge = el("span", { class: "feed-status" }, "Connecting");
   const image = el("img", { alt: `Live view from ${humanize(name)}` });
   const notice = el("p", { class: "notice" }, "Waiting for the first picture");
   const node = el(
     "figure",
-    {},
+    { class: "frozen" },
     el("div", { class: "screen" }, image, notice),
-    el("figcaption", {}, humanize(name)),
+    el("figcaption", {}, caption, badge),
   );
+  if (label === "Wrist" && name !== "wrist") caption.append(" · " + humanize(name));
+  if (available === false) {
+    setText(badge, "Offline");
+    setText(notice, "Waiting for the camera to reconnect.");
+    return { node };
+  }
   const stopped = new AbortController();
   let shownAt = null;
   let seen = "";
@@ -79,7 +91,7 @@ function createCamera({ name }) {
     while (!stopped.signal.aborted) {
       if (document.hidden) {
         await new Promise((resolve) =>
-          document.addEventListener("visibilitychange", resolve, { once: true }),
+          document.addEventListener("visibilitychange", resolve, { once: true, signal: stopped.signal }),
         );
         continue;
       }
@@ -97,6 +109,7 @@ function createCamera({ name }) {
     const age = shownAt === null ? Infinity : performance.now() - shownAt;
     const frozen = age > FROZEN_AFTER_MS;
     node.classList.toggle("frozen", frozen);
+    setText(badge, frozen ? (shownAt === null ? "Connecting" : "Stalled") : "Live");
     if (!frozen) return;
     const what =
       shownAt === null
@@ -316,6 +329,7 @@ function robotFacts({ limits }, status) {
 }
 
 const showVerdicts = createList($("arms-status"), createVerdict);
+const showPhone = createList($("overhead"), createCamera);
 const showCameras = createList($("cameras"), createCamera);
 const showMats = createList($("mats"), createMat);
 const showJoints = createList($("joints"), createJoints);
@@ -335,7 +349,12 @@ function render() {
   document.body.classList.toggle("offline", link !== null);
   if (status) {
     setText($("name"), status.name);
-    showCameras(status.cameras, ({ name }) => name);
+    const views = cameraViews(status.cameras);
+    const phone = views.filter(({ name }) => name === "overhead");
+    const key = ({ name, available }) => JSON.stringify([name, available !== false]);
+    $("camera-help").hidden = phone.length > 0;
+    showPhone(phone, key);
+    showCameras(views.filter(({ name }) => name !== "overhead"), key);
   }
   document.title = `${verdicts[0].title} | ${status?.name ?? "Robot"}`;
   showMats(arms, ({ id }) => id);
@@ -423,3 +442,83 @@ addEventListener("hashchange", () => location.reload());
 setInterval(checkConnection, 1_000);
 if (!document.hidden) connect();
 render();
+
+function setupBoxView(canvas, slider) {
+  const ctx = canvas.getContext("2d");
+  function polygon(points, fill, stroke) {
+    ctx.beginPath();
+    points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  }
+
+  function draw() {
+    const { project, boxes } = projectBoxes(Number(slider.value));
+    ctx.fillStyle = "#102923";
+    ctx.fillRect(0, 0, 1000, 750);
+    ctx.lineWidth = 1.5;
+    for (let i = -10; i <= 10; i++) {
+      polygon([project(i, -10), project(i, 10)], null, "#204038");
+      polygon([project(-10, i), project(10, i)], null, "#204038");
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "600 24px system-ui";
+    ctx.fillStyle = "#efc957";
+    ctx.fillText("05   /   Lying on side", 500, 702);
+    for (const box of boxes) {
+      const { base, stripe, rim, top, flat, center } = box;
+      polygon(base.map(([x,y]) => [x+12,y+10]), "#06191599", "transparent");
+      if (flat) {
+        ctx.lineWidth = 4;
+        polygon(base.map(([x,y]) => [
+          center[0] + 1.15 * (x - center[0]),
+          center[1] + 84 + 1.15 * (y - center[1] - 84),
+        ]), null, "#efc957");
+      }
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        if (base[i][0] <= base[j][0]) continue;
+        const side = (low, high, color) =>
+          polygon([low[i], low[j], high[j], high[i]], color, color);
+        if (flat) {
+          side(base, top, ["#c8d5d7", "#1689bc", "#f3efe6", "#bb3241"][i]);
+        } else {
+          side(base, stripe, "#cb3e48");
+          side(stripe, rim, i % 2 ? "#b8cdd0" : "#f3efe6");
+          side(rim, top, "#1679ae");
+        }
+      }
+      polygon(top, flat ? "#efc957" : "#41bcec", flat ? "#ffe797" : "#90dafa");
+      ctx.fillStyle = "#092834";
+      ctx.fillText("0" + box.id, ...center);
+    }
+  }
+
+  slider.addEventListener("input", draw);
+  $("reset-scene").addEventListener("click", () => {
+    slider.value = slider.defaultValue;
+    draw();
+  });
+  let start;
+  canvas.addEventListener("pointerdown", (event) => {
+    start = { x: event.clientX, yaw: Number(slider.value) };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!start || !canvas.hasPointerCapture(event.pointerId)) return;
+    const angle = start.yaw + (event.clientX - start.x) * 360 / canvas.clientWidth;
+    slider.value = String(((angle + 540) % 360 + 360) % 360 - 180);
+    draw();
+  });
+  canvas.addEventListener("lostpointercapture", () => { start = null; });
+  draw();
+}
+
+setupBoxView($("scene"), $("orbit"));

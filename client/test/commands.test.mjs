@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createApp } from "../lib/app.mjs";
-import { createCommands, parseHelp, summarize } from "../lib/commands.mjs";
+import { createCommands, summarize } from "../lib/commands.mjs";
 
-// The controller's help text as of writing. Its layout is the contract.
-const HELP = `Motion      open | close | cycle | lift [5–30 mm] | wave
-Sequence    close and open the claw, then lift 2 cm
-Control     status | stop (Ctrl+C) | help | quit
-Terminal    enable | resume | park | release supported
-Lift goes up and back. Wave rolls the wrist ±8° and returns.
-Park opens the claw, returns home and restores the opening before power-off.`;
+const LIFT = { min: 5, max: 30, default: 30, unit: "mm" };
+const LISTING = {
+  state: "ready",
+  commands: [
+    { name: "open", description: "Opens the claw.", input: null },
+    { name: "lift", description: "Goes up and back.", input: LIFT },
+  ],
+  example: "open then lift 2 cm",
+};
 
 let directory;
 let app;
@@ -22,15 +26,16 @@ let origin;
 const controllers = [];
 
 /** Speaks the controller's socket protocol: one JSON line in, one out. */
-async function startController(mode, { help = HELP, answer = () => "Done." } = {}) {
+async function startController(mode, { listing = LISTING, answer = () => "Done." } = {}) {
   const heard = [];
   const server = createServer((socket) => {
     socket.on("error", () => {});
     socket.setEncoding("utf8").on("data", async (line) => {
-      const phrase = JSON.parse(line);
-      heard.push(phrase);
+      const request = JSON.parse(line);
+      const phrase = request.command ?? request;
+      heard.push(request);
       try {
-        const result = phrase === "help" ? help : await answer(phrase);
+        const result = phrase === "commands" ? listing : await answer(phrase);
         socket.end(`${JSON.stringify({ ok: true, result })}\n`);
       } catch (error) {
         socket.end(`${JSON.stringify({ ok: false, error: String(error) })}\n`);
@@ -40,7 +45,7 @@ async function startController(mode, { help = HELP, answer = () => "Done." } = {
   await new Promise((resolve) => server.listen(join(directory, `.rua-${mode}.sock`), resolve));
   const controller = {
     heard,
-    moves: () => heard.filter((phrase) => phrase !== "help"),
+    moves: () => heard.map((r) => r.command ?? r).filter((r) => r !== "commands"),
     stop: () => new Promise((resolve) => server.close(resolve)),
   };
   controllers.push(controller);
@@ -92,51 +97,109 @@ async function run(body) {
   }
 }
 
-test("commands come from the controller, with their limits and descriptions", async () => {
-  await startController("dry");
-  const { mode, commands, example, canSend } = await list("let-me-in");
-  assert.equal(mode, "dry");
-  assert.equal(canSend, true);
-  assert.equal(example, "close and open the claw, then lift 2 cm");
-  assert.deepEqual(commands.map(({ name }) => name), ["open", "close", "cycle", "lift", "wave"]);
-  assert.deepEqual(commands[3], {
-    name: "lift",
-    description: "Lift goes up and back.",
-    input: { hint: "5–30 mm", min: 5, max: 30, unit: "mm" },
+/** Leaves a socket file nobody answers, as a crash does. */
+async function crashController(mode) {
+  const path = JSON.stringify(join(directory, `.rua-${mode}.sock`));
+  const script = `require("node:net").createServer().listen(${path}, () => console.log("up"))`;
+  const child = spawn(process.execPath, ["-e", script]);
+  await once(child.stdout, "data");
+  child.kill("SIGKILL");
+  await once(child, "exit");
+}
+
+test("the list of commands is the controller's own", async () => {
+  await startController("live", { listing: { ...LISTING, state: "paused" } });
+  const { now, ...control } = await list("let-me-in");
+  assert.deepEqual(control, {
+    mode: "live",
+    state: "paused",
+    commands: LISTING.commands,
+    example: "open then lift 2 cm",
+    canSend: true,
   });
-  assert.equal(commands[0].input, null);
+  assert.ok(Math.abs(now - Date.now()) < 5_000);
 });
 
 test("a command added to the controller appears after it restarts", async () => {
   const before = await startController("dry");
   await list();
   await before.stop();
-  await startController("dry", {
-    help: "Motion      open | turn [10-90 deg] | say [text]\nTurn rotates the base.",
-  });
-  const { commands } = await list();
-  assert.deepEqual(commands, [
-    { name: "open", description: "", input: null },
-    {
-      name: "turn",
-      description: "Turn rotates the base.",
-      input: { hint: "10-90 deg", min: 10, max: 90, unit: "deg" },
-    },
-    { name: "say", description: "", input: { hint: "text" } },
-  ]);
-});
-
-test("looking for commands asks the operator's terminal for help only once", async () => {
-  const controller = await startController("live");
-  for (let looks = 0; looks < 5; looks++) await list();
-  assert.deepEqual(controller.heard, ["help"]);
+  const added = [{ name: "turn", description: "Turns the base.", input: null }];
+  await startController("dry", { listing: { ...LISTING, commands: added } });
+  assert.deepEqual((await list()).commands, added);
 });
 
 test("without a controller there is nothing to send", async () => {
-  assert.deepEqual(await list(), { mode: null, commands: [], example: "", canSend: false });
+  const { now, ...control } = await list();
+  assert.deepEqual(control, {
+    mode: null,
+    state: null,
+    commands: [],
+    example: "",
+    canSend: false,
+  });
   const entry = await run({ command: "open", mode: "dry" });
   assert.equal(entry.state, "failed");
   assert.equal(entry.detail, "The controller isn't running.");
+});
+
+test("a crashed live controller never looks like practice mode", async () => {
+  await crashController("live");
+  const dry = await startController("dry");
+  const { mode, state } = await list();
+  assert.deepEqual({ mode, state }, { mode: "live", state: "silent" });
+  for (const seen of ["live", "dry", undefined]) {
+    const entry = await run({ command: "stop", mode: seen });
+    assert.equal(entry.state, "failed");
+    assert.equal(entry.detail, "The live controller stopped unexpectedly.");
+  }
+  assert.deepEqual(dry.heard, []);
+});
+
+test("a practice stop says the real arm wasn't reached", async () => {
+  await startController("dry");
+  const practice = await run({ command: "stop", mode: "dry" });
+  assert.equal(practice.detail, "Practice only. Nothing was sent to the real arm.");
+  // Someone whose page said live must not be told this worked.
+  assert.equal((await run({ command: "stop", mode: "live" })).state, "failed");
+});
+
+test("a move that arrives too late is refused, a stop never is", async () => {
+  const controller = await startController("live");
+  const expires = Date.now() - 1;
+  const late = await post({ command: "open", mode: "live", expires });
+  assert.equal(late.status, 400);
+  assert.match(await late.text(), /too late/);
+  await run({ command: "stop", mode: "live", expires });
+  assert.deepEqual(controller.heard, ["stop"]);
+});
+
+test("the controller is told when a move expires", async () => {
+  const controller = await startController("live");
+  const soon = Date.now() + 1_000;
+  await run({ command: "open", mode: "live", expires: soon });
+  await run({ command: "open", mode: "live" });
+  const [first, second] = controller.heard;
+  assert.deepEqual(first, { command: "open", expires: soon });
+  assert.ok(second.expires > Date.now() && second.expires <= Date.now() + 4_000);
+});
+
+test("a move is dropped if its sender has already left, a stop is not", async () => {
+  const controller = await startController("live");
+  const leave = async (command) => {
+    const body = JSON.stringify({ command, mode: "live" });
+    const socket = connect(app.address().port, "127.0.0.1");
+    await once(socket, "connect");
+    socket.write(
+      `POST /api/commands HTTP/1.1\r\nHost: x\r\nx-control-key: let-me-in\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
+      () => socket.destroy(),
+    );
+  };
+  await leave("open");
+  await leave("stop");
+  while (controller.heard.length === 0) await sleep(5);
+  await sleep(60);
+  assert.deepEqual(controller.heard, ["stop"]);
 });
 
 test("a command runs and everyone sees how it ended", async () => {
@@ -210,9 +273,22 @@ test("sending the same id again doesn't repeat the move", async () => {
   assert.deepEqual(controller.moves(), ["open"]);
 });
 
+test("an id can't swallow a stop or be reused for another move", async () => {
+  const controller = await startController("live");
+  await run({ command: "open", mode: "live", id: "job" });
+  const stop = await run({ command: "stop", mode: "live", id: "job" });
+  assert.notEqual(stop.id, "job");
+  const other = { command: "close", mode: "live", id: "job" };
+  assert.equal((await post(other)).status, 400);
+  for (let others = 0; others < 25; others++) await run({ command: "stop" });
+  const again = await post({ command: "open", mode: "live", id: "job" });
+  assert.equal((await again.json()).state, "done");
+  assert.equal(controller.moves().filter((move) => move === "open").length, 1);
+});
+
 test("malformed requests are refused", async () => {
   const controller = await startController("live");
-  for (const body of ["{", "null", { mode: "live" }, { command: "a\nb", mode: "live" }])
+  for (const body of ["{", "null", { mode: "live" }, { command: "a\nb", mode: "live" }, { command: "open", mode: "live", expires: "soon" }])
     assert.equal((await post(body)).status, 400);
   const long = { command: "x".repeat(5_000), mode: "live" };
   assert.equal((await post(long)).status, 413);
@@ -227,5 +303,4 @@ test("results of any shape fit on one line", () => {
     "Practice only, nothing moved: open then close.",
   );
   assert.equal(summarize({ mode: "holding", fault: null, busy: false }), "mode holding, busy false");
-  assert.deepEqual(parseHelp("No commands here"), { commands: [], example: "" });
 });
