@@ -1,5 +1,3 @@
-import { locate, assignIds } from "./tracking.js";
-
 const palette = { in: "#73efba", out: "#ffbf68", edge: "#e5c2ff" };
 
 function polygon(ctx, points, fill, stroke = fill) {
@@ -13,6 +11,13 @@ function polygon(ctx, points, fill, stroke = fill) {
 }
 
 function label(ctx, box, { x, y }, radius) {
+  if (box.paired) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 1.32, 0, Math.PI * 2);
+    ctx.lineWidth = radius * .16;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+  }
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fillStyle = "#112628";
@@ -118,13 +123,10 @@ function drawScene(ctx, frame, degrees) {
   }
 }
 
-export function setupTracking(canvas, slider, reset, status) {
+export function setupScene(canvas, slider, reset, status) {
   const ctx = canvas.getContext("2d");
-  const buffer = document.createElement("canvas");
-  const pixels = buffer.getContext("2d", { willReadFrequently: true });
   let frame = null;
-  let message = "Waiting for iPhone";
-  let overlay;
+
   function draw() {
     ctx.fillStyle = "#102923";
     ctx.fillRect(0, 0, 1000, 750);
@@ -135,7 +137,7 @@ export function setupTracking(canvas, slider, reset, status) {
       ctx.fillStyle = "#e0f4ee";
       ctx.textAlign = "center";
       ctx.font = "500 32px system-ui";
-      ctx.fillText(message, 500, 375);
+      ctx.fillText("Keep the full pad in view", 500, 375);
       status.textContent = "No estimate";
     }
   }
@@ -159,38 +161,17 @@ export function setupTracking(canvas, slider, reset, status) {
   canvas.addEventListener("lostpointercapture", () => {
     start = null;
   });
-  function clear(reason) {
-    overlay?.remove();
-    overlay = null;
-    frame = null;
-    message = reason;
+  return (next) => {
+    frame = next;
     draw();
-  }
-  function update(image) {
-    const ratio = 640 / Math.max(image.naturalWidth, image.naturalHeight);
-    buffer.width = Math.round(image.naturalWidth * ratio);
-    buffer.height = Math.round(image.naturalHeight * ratio);
-    pixels.drawImage(image, 0, 0, buffer.width, buffer.height);
-    const found = locate(
-      pixels.getImageData(0, 0, buffer.width, buffer.height),
-    );
-    if (!found) return clear("Keep the full dark pad in view");
-    frame = assignIds(found, frame);
-    if (!overlay) {
-      overlay = document.createElement("canvas");
-      overlay.className = "pad-overlay";
-      overlay.setAttribute("aria-hidden", "true");
-      image.after(overlay);
-    }
-    overlay.width = buffer.width;
-    overlay.height = buffer.height;
-    const ink = overlay.getContext("2d");
-    ink.lineWidth = 2;
-    polygon(ink, frame.corners, "#73efba10", "#73efba");
-    for (const box of frame.boxes)
-      label(ink, box, box, Math.max(9, Math.min(15, frame.unit * 0.32)));
-    draw();
-  }
-  draw();
-  return { update, clear };
+  };
+}
+
+export function drawOverlay(canvas, frame) {
+  const ink = canvas.getContext("2d");
+  ink.clearRect(0, 0, canvas.width, canvas.height);
+  ink.lineWidth = 2;
+  polygon(ink, frame.corners, "#73efba10", "#73efba");
+  for (const box of frame.boxes)
+    label(ink, box, box, Math.max(9, Math.min(15, frame.unit * 0.32)));
 }

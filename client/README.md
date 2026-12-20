@@ -34,6 +34,10 @@ Keep the phone unlocked. The dashboard discovers camera changes every five
 seconds. The wrist view and other cameras appear below the iPhone preview and
 the pad map. Panels stack on phones.
 
+[Camera fusion](../camera-fusion/README.md) uses both views when the entire
+pad and at least two shared cartons are visible and the matches are unique.
+White rings show paired cartons. The map reports when only one view is usable.
+
 See [Object detection](../object-detection/README.md) for the pad tracker,
 its independent tests and the camera setup.
 

@@ -1,6 +1,6 @@
 # Object detection
 
-This folder owns the overhead LED carton detector, tracking, camera annotations
+This folder owns the LED carton detector, tracking, camera annotations
 and 3D pad view. Run the synthetic tests from the repository root with Node.js
 20.3 or later. No package install, camera or robot connection is required.
 
@@ -10,10 +10,9 @@ npm --prefix object-detection test
 
 ## Integration
 
-The [dashboard](../client/README.md) serves only the two browser modules.
-It calls `setupTracking(canvas, slider, reset, status)` from `scene.js`, then
-`update(image)` after decoding each overhead image and `clear(reason)` on loss
-of the feed. The detector never sends commands or requests camera frames.
+The [fusion module](../camera-fusion/README.md) calls the detector for
+each camera and uses `setupScene` and `drawOverlay` from `scene.js` to
+render the results. Detection runs locally without robot commands.
 
 For detector changes, edit `tracking.js` and add cases in `test/`.
 `locate({data, width, height})` accepts RGBA pixels and returns null if no pad
@@ -27,15 +26,15 @@ dashboard and controller work can proceed independently.
 ### Track the five LED boxes
 
 Keep the entire dark rectangular pad and the red and blue ends of the cartons
-visible against a light tabletop. The browser analyzes each decoded overhead
+visible against a light tabletop. The browser analyzes each decoded camera
 frame locally. Matching numbers identify the same detection on the video and
 in the rotatable 3D view. Reset restores the camera-facing orientation.
 
 - Green means the estimated center is on the target pad. Amber means outside.
   Purple indicates a center within roughly 3% of the pad’s characteristic
   length (square root of its image area) from an edge.
-- Missing detections disappear. The map clears if the pad is lost, the phone
-  disconnects or frames stop arriving for four seconds.
+- Missing detections disappear. The map clears when neither camera
+  provides a usable pad view. Frames expire after four seconds.
 - The model estimates center positions relative to the pad in image space.
   Height is illustrative. Perspective, occlusion, lighting, dark objects and
   similar packaging can affect the result. Numbers may change after crossing
