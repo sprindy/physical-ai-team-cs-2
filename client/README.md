@@ -26,6 +26,20 @@ block traffic between devices.
 
 Run `node server.mjs --help` for options, such as picking one of several robots.
 
+## Watch two cameras
+
+Open the Watch link on the Readings tab. Start the phone stream with the
+label `overhead` using the [RUA phone setup](https://github.com/Hebbian-Robotics/rua/blob/main/docs/cameras.md#add-a-phone).
+Keep the phone unlocked. The dashboard discovers camera changes every five
+seconds. Overhead and wrist appear side by side on wide screens and stack on
+phones. Additional cameras follow them.
+
+Each view requests a JPEG about once a second. Live means the dashboard has
+received a recent frame. The two views are not synchronized. A stalled feed
+dims after four seconds. If a camera disappears from RUA its panel is removed
+until it returns. Two upstream requests can run concurrently, shared by all
+viewers. Opening the Watch link does not start a robot control session.
+
 ## Send commands
 
 The Commands tab talks to the team's [arm controller](../controller), which must

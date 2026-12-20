@@ -357,3 +357,24 @@ test("tokens are never sent over plain http to another computer", () => {
     /https/,
   );
 });
+
+test("the phone can join, leave and rejoin while the wrist stays available", async () => {
+  await startApp();
+  const viewer = await watch();
+  await viewer.until("status");
+  const wrist = { name: CAMERA, available: true };
+  const phone = { name: "overhead", available: true };
+  for (const pair of [[wrist, phone], [wrist], [phone, wrist]]) {
+    viewer.events.length = 0;
+    robot.record = { ...robot.record, cameras: pair };
+    await viewer.until("status", ({ cameras }) =>
+      cameras.length === pair.length && cameras[0].name === pair[0].name,
+    );
+    const [arm, overhead] = await Promise.all(
+      [CAMERA, "overhead"].map((name) => fetch(`${origin}/api/cameras/${name}`)),
+    );
+    assert.equal(arm.status, 200);
+    assert.equal(overhead.status, pair.length === 2 ? 200 : 404);
+    if (overhead.ok) assert.notEqual(arm.headers.get("x-frame-id"), overhead.headers.get("x-frame-id"));
+  }
+});

@@ -206,3 +206,10 @@ export function describeControl(control) {
 /** Builds what to send for a command, with its value if it takes one. */
 export const phraseFor = ({ name, input }, value) =>
   input ? `${name} ${value} ${input.unit}` : name;
+
+// Keep the overhead and wrist views in predictable positions across reconnects.
+export function cameraViews(cameras) {
+  const rank = ({ name }) =>
+    name === "overhead" ? 0 : /(^|_)wrist$/.test(name) ? 1 : 2;
+  return [...cameras].sort((a, b) => rank(a) - rank(b));
+}

@@ -1,6 +1,7 @@
 import { createCommandPanel } from "./commands.js";
 import { api, controlKey, createList, el, setText } from "./dom.js";
 import {
+  cameraViews,
   describeArm,
   describeJob,
   describeLink,
@@ -41,15 +42,25 @@ function createVerdict() {
   };
 }
 
-function createCamera({ name }) {
+function createCamera({ name, available }) {
+  const label = name === "overhead" ? "Overhead" :
+    /(^|_)wrist$/.test(name) ? "Wrist" : humanize(name);
+  const caption = el("strong", {}, label);
+  const badge = el("span", { class: "feed-status" }, "Connecting");
   const image = el("img", { alt: `Live view from ${humanize(name)}` });
   const notice = el("p", { class: "notice" }, "Waiting for the first picture");
   const node = el(
     "figure",
-    {},
+    { class: "frozen" },
     el("div", { class: "screen" }, image, notice),
-    el("figcaption", {}, humanize(name)),
+    el("figcaption", {}, caption, badge),
   );
+  if (label === "Wrist" && name !== "wrist") caption.append(" · " + humanize(name));
+  if (available === false) {
+    setText(badge, "Offline");
+    setText(notice, "Waiting for the camera to reconnect.");
+    return { node };
+  }
   const stopped = new AbortController();
   let shownAt = null;
   let seen = "";
@@ -79,7 +90,7 @@ function createCamera({ name }) {
     while (!stopped.signal.aborted) {
       if (document.hidden) {
         await new Promise((resolve) =>
-          document.addEventListener("visibilitychange", resolve, { once: true }),
+          document.addEventListener("visibilitychange", resolve, { once: true, signal: stopped.signal }),
         );
         continue;
       }
@@ -97,6 +108,7 @@ function createCamera({ name }) {
     const age = shownAt === null ? Infinity : performance.now() - shownAt;
     const frozen = age > FROZEN_AFTER_MS;
     node.classList.toggle("frozen", frozen);
+    setText(badge, frozen ? (shownAt === null ? "Connecting" : "Stalled") : "Live");
     if (!frozen) return;
     const what =
       shownAt === null
@@ -335,7 +347,10 @@ function render() {
   document.body.classList.toggle("offline", link !== null);
   if (status) {
     setText($("name"), status.name);
-    showCameras(status.cameras, ({ name }) => name);
+    const views = cameraViews(status.cameras);
+    $("stage").classList.toggle("multi", views.length > 1);
+    $("camera-help").hidden = views.some(({ name }) => name === "overhead");
+    showCameras(views, ({ name, available }) => JSON.stringify([name, available !== false]));
   }
   document.title = `${verdicts[0].title} | ${status?.name ?? "Robot"}`;
   showMats(arms, ({ id }) => id);

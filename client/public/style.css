@@ -148,3 +148,15 @@ dd { text-align: right; overflow-wrap: anywhere; min-width: 0; font-variant-nume
 @media (prefers-reduced-motion: reduce) {
   .marker, .goal { transition: none; }
 }
+
+/* Both camera frames stay fully visible, including portrait phone video. */
+#stage.multi { grid-template-columns: minmax(0, 1fr); }
+#stage section, #cameras figure { min-width: 0; }
+.multi #mats { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 20rem)); }
+figcaption { display: flex; gap: 0.5rem; justify-content: space-between; align-items: baseline; }
+.feed-status { font-size: 0.9rem; color: var(--good); }
+.frozen .feed-status, #camera-help { color: var(--muted); }
+#camera-help { margin-top: 0.75rem; }
+@media (min-width: 46.01rem) {
+  .multi #cameras { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

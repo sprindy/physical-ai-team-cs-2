@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { projectArm, projectJob } from "../lib/project.mjs";
 import {
+  cameraViews,
   describeArm,
   describeControl,
   describeJob,
@@ -126,4 +127,15 @@ test("a command is sent with its value and unit, or on its own", () => {
   const lift = { name: "lift", input: { min: 5, max: 30, default: 30, unit: "mm" } };
   assert.equal(phraseFor(lift, "20"), "lift 20 mm");
   assert.equal(phraseFor({ name: "open", input: null }, ""), "open");
+});
+
+test("overhead and wrist lead the camera grid regardless of connection order", () => {
+  const cameras = [
+    { name: "side" },
+    { name: "host5_arm17_wrist", available: true },
+    { name: "overhead", available: false },
+  ];
+  assert.deepEqual(cameraViews(cameras), [cameras[2], cameras[1], cameras[0]]);
+  assert.deepEqual(cameraViews(cameras.slice(0, 2)), [cameras[1], cameras[0]]);
+  assert.deepEqual(cameraViews([]), []);
 });
