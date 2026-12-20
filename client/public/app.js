@@ -417,12 +417,6 @@ function connect() {
   });
   on("status", (data) => {
     sessionAt = performance.now();
-    // Local display alias only. RUA still uses its original session identity.
-    if (data.session) {
-      data.session.clients = data.session.clients.map((name) =>
-        name === "CS2-68ddb596" ? "Caleb" : name,
-      );
-    }
     live.status = data;
   });
   source.onerror = () => {
