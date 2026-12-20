@@ -1,8 +1,8 @@
+import { setupTracking } from "/object-detection/scene.js";
 import { createCommandPanel } from "./commands.js";
 import { api, controlKey, createList, el, setText } from "./dom.js";
 import {
   cameraViews,
-  projectBoxes,
   describeArm,
   describeJob,
   describeLink,
@@ -18,6 +18,7 @@ const QUIET_AFTER_MS = 8_000;
 const FROZEN_AFTER_MS = 4_000;
 
 const $ = (id) => document.getElementById(id);
+const tracking = setupTracking($("scene"), $("orbit"), $("reset-scene"), $("located"));
 const live = { connected: true, refused: false, telemetry: null, status: null };
 let source = null;
 let heardAt = 0;
@@ -83,6 +84,8 @@ function createCamera({ name, available }) {
     shownUrl = URL.createObjectURL(picture);
     image.src = shownUrl;
     await image.decode();
+    if (stopped.signal.aborted || document.hidden) return;
+    if (name === "overhead") tracking.update(image);
     shownAt = performance.now();
     problem = "";
   }
@@ -111,6 +114,7 @@ function createCamera({ name, available }) {
     node.classList.toggle("frozen", frozen);
     setText(badge, frozen ? (shownAt === null ? "Connecting" : "Stalled") : "Live");
     if (!frozen) return;
+    if (name === "overhead") tracking.clear("Waiting for fresh frames");
     const what =
       shownAt === null
         ? "No picture yet."
@@ -122,6 +126,7 @@ function createCamera({ name, available }) {
   return {
     node,
     remove() {
+      if (name === "overhead") tracking.clear("Waiting for iPhone");
       stopped.abort();
       clearInterval(timer);
       if (shownUrl) URL.revokeObjectURL(shownUrl);
@@ -408,6 +413,7 @@ async function checkConnection() {
 // Hidden tabs stop listening, so a forgotten tab costs the robot nothing.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    tracking.clear("Waiting for fresh frames");
     source?.close();
     source = null;
     return;
@@ -442,83 +448,3 @@ addEventListener("hashchange", () => location.reload());
 setInterval(checkConnection, 1_000);
 if (!document.hidden) connect();
 render();
-
-function setupBoxView(canvas, slider) {
-  const ctx = canvas.getContext("2d");
-  function polygon(points, fill, stroke) {
-    ctx.beginPath();
-    points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
-    ctx.closePath();
-    if (fill) {
-      ctx.fillStyle = fill;
-      ctx.fill();
-    }
-    ctx.strokeStyle = stroke;
-    ctx.stroke();
-  }
-
-  function draw() {
-    const { project, boxes } = projectBoxes(Number(slider.value));
-    ctx.fillStyle = "#102923";
-    ctx.fillRect(0, 0, 1000, 750);
-    ctx.lineWidth = 1.5;
-    for (let i = -10; i <= 10; i++) {
-      polygon([project(i, -10), project(i, 10)], null, "#204038");
-      polygon([project(-10, i), project(10, i)], null, "#204038");
-    }
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.font = "600 24px system-ui";
-    ctx.fillStyle = "#efc957";
-    ctx.fillText("05   /   Lying on side", 500, 702);
-    for (const box of boxes) {
-      const { base, stripe, rim, top, flat, center } = box;
-      polygon(base.map(([x,y]) => [x+12,y+10]), "#06191599", "transparent");
-      if (flat) {
-        ctx.lineWidth = 4;
-        polygon(base.map(([x,y]) => [
-          center[0] + 1.15 * (x - center[0]),
-          center[1] + 84 + 1.15 * (y - center[1] - 84),
-        ]), null, "#efc957");
-      }
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 4; i++) {
-        const j = (i + 1) % 4;
-        if (base[i][0] <= base[j][0]) continue;
-        const side = (low, high, color) =>
-          polygon([low[i], low[j], high[j], high[i]], color, color);
-        if (flat) {
-          side(base, top, ["#c8d5d7", "#1689bc", "#f3efe6", "#bb3241"][i]);
-        } else {
-          side(base, stripe, "#cb3e48");
-          side(stripe, rim, i % 2 ? "#b8cdd0" : "#f3efe6");
-          side(rim, top, "#1679ae");
-        }
-      }
-      polygon(top, flat ? "#efc957" : "#41bcec", flat ? "#ffe797" : "#90dafa");
-      ctx.fillStyle = "#092834";
-      ctx.fillText("0" + box.id, ...center);
-    }
-  }
-
-  slider.addEventListener("input", draw);
-  $("reset-scene").addEventListener("click", () => {
-    slider.value = slider.defaultValue;
-    draw();
-  });
-  let start;
-  canvas.addEventListener("pointerdown", (event) => {
-    start = { x: event.clientX, yaw: Number(slider.value) };
-    canvas.setPointerCapture(event.pointerId);
-  });
-  canvas.addEventListener("pointermove", (event) => {
-    if (!start || !canvas.hasPointerCapture(event.pointerId)) return;
-    const angle = start.yaw + (event.clientX - start.x) * 360 / canvas.clientWidth;
-    slider.value = String(((angle + 540) % 360 + 360) % 360 - 180);
-    draw();
-  });
-  canvas.addEventListener("lostpointercapture", () => { start = null; });
-  draw();
-}
-
-setupBoxView($("scene"), $("orbit"));
