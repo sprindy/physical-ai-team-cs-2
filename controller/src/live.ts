@@ -34,6 +34,7 @@ import {
   estimate,
   plan,
   preview,
+  throughJoints,
   radians,
   restingJoints,
   showRange,
@@ -683,9 +684,14 @@ export class LiveArm implements Arm {
         tool: arm.tool,
       };
       if (!this.ranges) void this.loadRanges();
-      const { job, adjusted } = plan(actions, start, withArmSpeed(this.limits, speed));
-      const projected = await this.prepare(preview(this.client, job, start, signal), signal);
-      const { seconds, patience } = estimate(job, start, projected);
+      const planned = plan(actions, start, withArmSpeed(this.limits, speed));
+      const { adjusted, turning } = planned;
+      const projected = await this.prepare(
+        preview(this.client, planned.job, start, signal, turning),
+        signal,
+      );
+      const { seconds, patience } = estimate(planned.job, start, projected);
+      const job = turning ? throughJoints(planned.job, this.role, projected) : planned.job;
       checkDuration(seconds, longest);
       const left = this.signedInFor() / 1000 - 10;
       if (seconds > left)

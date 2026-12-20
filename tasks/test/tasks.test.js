@@ -128,7 +128,7 @@ test("a box lost on the way keeps the claw closed", async () => {
 test("a box that disappears while lining up is never gripped", async () => {
   const world = createWorld({ boxes: [{ ...at(50), angle: 40 }] });
   world.beforeMove = (steps) => {
-    if (steps[0].shift?.y === 10) world.boxes = [];
+    if (steps[0].shift?.y === 15) world.boxes = [];
   };
   await assert.rejects(run("move_box_inside_arena", world), failsWith("lost"));
   assert.ok(!closed(world));

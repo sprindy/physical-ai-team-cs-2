@@ -136,6 +136,29 @@ test("a shift is previewed in full, and one out of reach never starts", async ()
   assert.equal(f.jobs.length, jobs);
 });
 
+test("a sideways shift turns the claw with the shoulder, and runs through the joints RUA projected", async () => {
+  const f = await enabled();
+  await f.c.command("shift z -40");
+  assert.ok(f.previews.every((pose) => pose.orientation), "straight down keeps the orientation");
+  type Move = { goal: { kind: string }; waypoints: { at: { kind: string } }[] };
+  const last = () => f.jobs.at(-1)!.steps[0].arms.left as unknown as Move;
+  assert.equal(last().goal.kind, "pose");
+  f.previews.length = 0;
+  await f.c.command("shift y 20");
+  // First the places alone, to learn how far the shoulder turns. Then the same
+  // places with the claw turned that far and tipped no further.
+  const places = f.previews.length / 2;
+  assert.ok(places && f.previews.slice(0, places).every((pose) => !pose.orientation));
+  assert.ok(f.previews.slice(places).every((pose) => pose.orientation));
+  assert.deepEqual(last().goal, { kind: "joints", joints: [0, -1, 1, -1, 0] });
+  assert.ok(last().waypoints.every(({ at }) => at.kind === "joints"));
+  // Turning is expected. Tipping over is not.
+  f.events.tipped = true;
+  const jobs = f.jobs.length;
+  assert.match((await failure(f.c.command("shift y 20"))).message, /tip over/);
+  assert.equal(f.jobs.length, jobs);
+});
+
 test("a rejected lift or a change during planning prevents even an earlier claw action", async () => {
   const f = await enabled();
   f.events.badPreview = true;

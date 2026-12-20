@@ -4,8 +4,11 @@ import { randomUUID } from "node:crypto";
 import { TaskError } from "./errors.js";
 
 const START_WITHIN_MS = 4_000;
+// Degrees per second for the arm's joints. The controller's own default is 8,
+// which makes one box take minutes. It allows up to 30.
+export const TASK_SPEED = 20;
 
-export function connectArm({ url = "http://127.0.0.1:8796", key, mode }) {
+export function connectArm({ url = "http://127.0.0.1:8796", key, mode, speed = TASK_SPEED }) {
   async function ask(method, path, body, timeoutMs = 20_000) {
     let response, reply;
     try {
@@ -44,6 +47,7 @@ export function connectArm({ url = "http://127.0.0.1:8796", key, mode }) {
           id,
           expires: Date.now() + START_WITHIN_MS,
           steps,
+          speed,
         });
         while (entry.state === "running")
           entry = await ask("GET", `/v1/requests/${id}?wait=20`, undefined, 30_000);

@@ -136,7 +136,11 @@ function cartonMasks({ data, width, height }) {
     const r = data[4 * i],
       g = data[4 * i + 1],
       b = data[4 * i + 2];
-    red[i] = r > 140 && r > 1.55 * g && r > 1.28 * b;
+    // The arm's camera washes a brightly lit stripe out to pink: measured
+    // there from (217, 105, 133) to (252, 197, 216), always bluer than green.
+    red[i] =
+      (r > 140 && r > 1.55 * g && r > 1.28 * b) ||
+      (r > 170 && r - g > 45 && r - b > 28 && b >= g);
     if (Math.min(r, g, b) > 158) colors[i] = 1;
     if (b > 140 && b > r * 1.24 && b > g * 1.025) colors[i] = 2;
   }

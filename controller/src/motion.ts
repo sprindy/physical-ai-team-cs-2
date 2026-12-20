@@ -29,6 +29,11 @@ export type Plan = {
   end: { joints: number[]; opening: number | null; tool?: number[] };
   /** Joints nobody named that must move slightly to be inside their range. */
   adjusted: string[];
+  /**
+   * A shift with a sideways part. The arm has five joints, so its claw turns
+   * about the vertical as it goes sideways, and RUA picks the orientation.
+   */
+  turning: boolean;
 };
 
 export const radians = (degrees: number) => (degrees * Math.PI) / 180;
@@ -110,6 +115,7 @@ export function plan(actions: Action[], start: Start, speed: Limits): Plan {
   let inside = false;
   let edited = false;
   let reached: number[] | undefined;
+  let turning = false;
 
   const move = (goal: MoveGoalSchemaType, via: MoveGoalSchemaType[] = []) => {
     steps.push({
@@ -202,6 +208,7 @@ export function plan(actions: Action[], start: Start, speed: Limits): Plan {
       const line = straight(tool, by);
       move(line[line.length - 1], line.slice(0, -1));
       reached = tool.position.map((p, axis) => p + by[axis] / 1000);
+      turning = Boolean(by[0] || by[1]);
     } else {
       bringInside();
       const wrist = names.indexOf("wrist_roll");
@@ -214,7 +221,20 @@ export function plan(actions: Action[], start: Start, speed: Limits): Plan {
       }
     }
   }
-  return { job: jobSchema.parse({ steps }), end: { joints, opening, tool: reached }, adjusted };
+  return { job: jobSchema.parse({ steps }), end: { joints, opening, tool: reached }, adjusted, turning };
+}
+
+// How far the claw may tip while it goes sideways. Turning about the vertical doesn't count.
+const mostTilt = radians(6);
+
+/** The angle between two tool orientations, [x, y, z, w], once the turn about the vertical is taken out. */
+export function tiltBetween(from: readonly number[], to: readonly number[]) {
+  const [ax, ay, az, aw] = from;
+  const [bx, by, bz, bw] = to;
+  // The rotation from one to the other, of which only the part about z and the rest matter.
+  const w = bw * aw + bx * ax + by * ay + bz * az;
+  const z = bz * aw - bw * az + by * ax - bx * ay;
+  return 2 * Math.acos(Math.min(1, Math.hypot(w, z)));
 }
 
 const keyOf = (point: MoveGoalSchemaType) => JSON.stringify(point);
@@ -229,50 +249,132 @@ function* pathOf(job: Job, arm: string) {
   }
 }
 
+/** `from`, [x, y, z, w], turned about the vertical by `yaw` radians. */
+function turned(from: readonly number[], yaw: number) {
+  const [x, y, z, w] = from;
+  const s = Math.sin(yaw / 2);
+  const c = Math.cos(yaw / 2);
+  return [c * x - s * y, c * y + s * x, c * z + s * w, c * w - s * z];
+}
+
+/** How far `to` is turned about the vertical from `from`, in radians from -π to π. */
+function yawBetween(from: readonly number[], to: readonly number[]) {
+  const [ax, ay, az, aw] = from;
+  const [bx, by, bz, bw] = to;
+  const w = bw * aw + bx * ax + by * ay + bz * az;
+  const z = bz * aw - bw * az + by * ax - bx * ay;
+  const yaw = 2 * Math.atan2(z, w);
+  return yaw > Math.PI ? yaw - 2 * Math.PI : yaw <= -Math.PI ? yaw + 2 * Math.PI : yaw;
+}
+
 /**
- * Previews all distinct Cartesian targets in a single read and returns their
- * joints. Replies describe independent endpoints, so this checks that a lift or
- * shift is continuous. RUA checks plain joint moves by itself.
+ * Previews all distinct Cartesian targets and returns their joints. Replies
+ * describe independent endpoints, so this checks that a lift or shift is
+ * continuous. RUA checks plain joint moves by itself.
+ *
+ * No five-jointed arm reaches a place to its side with the claw facing as
+ * before: the claw turns with the shoulder. A `turning` shift first asks for
+ * the positions alone, to learn how far the shoulder turns for each, and then
+ * for the claw turned that far about the vertical and tipped no further.
  */
 export async function preview(
   client: Pick<RuaClient, "previewPoses">,
   job: Job,
   start: Start,
   signal: AbortSignal,
+  turning = false,
 ): Promise<Map<string, number[]>> {
-  const poses = new Map<string, { id: string; pose: PreviewPose }>();
-  for (const { action, points } of pathOf(job, start.arm))
-    for (const point of points)
-      if (action.kind === "move" && point.kind === "pose" && !poses.has(keyOf(point)))
-        poses.set(keyOf(point), {
-          id: randomUUID(),
-          pose: {
-            position: point.position,
-            orientation: point.orientation,
+  type Orientation = Extract<MoveGoalSchemaType, { kind: "pose" }>["orientation"];
+  const points = new Map<string, { position: number[]; orientation: Orientation; limits: object }>();
+  for (const { action, points: path } of pathOf(job, start.arm))
+    for (const point of path)
+      if (action.kind === "move" && point.kind === "pose" && !points.has(keyOf(point)))
+        points.set(keyOf(point), {
+          position: point.position,
+          orientation: point.orientation,
+          limits: {
             max_joint_speed: action.max_joint_speed,
             max_joint_acceleration: action.max_joint_acceleration,
             max_joint_jerk: action.max_joint_jerk,
           },
         });
   const projected = new Map<string, number[]>();
-  if (!poses.size) return projected;
-  const { results } = await client.previewPoses(
-    { arm: start.arm, poses: [...poses.values()] },
-    AbortSignal.any([signal, AbortSignal.timeout(3500)]),
-  );
-  for (const [key, target] of poses) {
-    const answer = results.find((r) => r.id === target.id)?.answer;
-    if (answer?.status !== "projected")
-      throw new ArmError("refused", answer?.detail ?? "Incomplete RUA preview.");
-    const out = answer.projection.outcome;
-    if (out.kind !== "projected" || !out.within_tolerance)
-      throw new ArmError("refused", out.reason ?? "Target outside the arm's reach.");
-    if (
-      out.pose.position_error_meters > 0.001 ||
-      (out.pose.orientation_error_radians ?? Infinity) > radians(1)
-    )
-      throw new ArmError("refused", "Preview of the straight line exceeds 1 mm or 1 degree of error.");
-    projected.set(key, out.pose.joints);
+  if (!points.size) return projected;
+
+  /** One read of every point, each with the orientation `facing` gives it, or none. */
+  const ask = async (facing: (key: string) => Orientation | undefined) => {
+    const poses = [...points].map(([key, { position, limits }]) => ({
+      key,
+      id: randomUUID(),
+      pose: { position, ...(facing(key) ? { orientation: facing(key) } : {}), ...limits } as PreviewPose,
+    }));
+    const { results } = await client.previewPoses(
+      { arm: start.arm, poses: poses.map(({ id, pose }) => ({ id, pose })) },
+      AbortSignal.any([signal, AbortSignal.timeout(3500)]),
+    );
+    return new Map(
+      poses.map(({ key, id }) => {
+        const answer = results.find((r) => r.id === id)?.answer;
+        if (answer?.status !== "projected")
+          throw new ArmError("refused", answer?.detail ?? "Incomplete RUA preview.");
+        const out = answer.projection.outcome;
+        if (out.kind !== "projected")
+          throw new ArmError("refused", out.reason ?? "Target outside the arm's reach.");
+        return [key, out] as const;
+      }),
+    );
+  };
+  type Outcomes = Awaited<ReturnType<typeof ask>>;
+  const all = (outcomes: Outcomes, test: (pose: Outcomes extends Map<string, infer O> ? O : never) => boolean) =>
+    [...outcomes.values()].every(test);
+  const accept = (outcomes: Outcomes) => {
+    for (const [key, out] of outcomes) projected.set(key, out.pose.joints);
+  };
+
+  if (!turning) {
+    const outcomes = await ask((key) => points.get(key)!.orientation);
+    for (const out of outcomes.values()) {
+      if (!out.within_tolerance)
+        throw new ArmError("refused", out.reason ?? "Target outside the arm's reach.");
+      if (
+        out.pose.position_error_meters > 0.001 ||
+        (out.pose.orientation_error_radians ?? Infinity) > radians(1)
+      )
+        throw new ArmError("refused", "Preview of the straight line exceeds 1 mm or 1 degree of error.");
+    }
+    accept(outcomes);
+  } else {
+    const held = start.tool!.quaternion;
+    const tilt = (out: { pose: { quaternion: number[] } }) => tiltBetween(held, out.pose.quaternion);
+    const loose = await ask(() => undefined);
+    for (const out of loose.values())
+      if (!out.within_tolerance || out.pose.position_error_meters > 0.001)
+        throw new ArmError("refused", out.reason ?? "Target outside the arm's reach.");
+    // The claw turns as far as the shoulder does, one way or the other.
+    const pan = start.names.indexOf("shoulder_pan");
+    const swing = (outcomes: Outcomes, key: string) => outcomes.get(key)!.pose.joints[pan] - start.joints[pan];
+    let same = 0;
+    for (const [key, out] of loose) same += yawBetween(held, out.pose.quaternion) * swing(loose, key);
+    let from = loose;
+    let level: Outcomes | undefined;
+    for (let pass = 0; pan >= 0 && pass < 3 && !level; pass++) {
+      const source = from;
+      const next = await ask((key) => ({
+        kind: "quaternion",
+        quaternion: turned(held, Math.sign(same) * swing(source, key)),
+      }));
+      const close = all(
+        next,
+        (out) => out.pose.position_error_meters <= 0.001 && tilt(out) <= radians(1.5),
+      );
+      if (close) level = next;
+      // The closest pose shows how far the shoulder really has to turn.
+      from = next;
+    }
+    // Failing that, wherever RUA puts the claw, unless that tips it over.
+    if (!level && !all(loose, (out) => tilt(out) <= mostTilt))
+      throw new ArmError("refused", "The claw would tip over on the way there.");
+    accept(level ?? loose);
   }
   let last = start.joints;
   let onLine = false;
@@ -289,6 +391,27 @@ export async function preview(
       onLine = point.kind === "pose";
     }
   return projected;
+}
+
+/**
+ * The same job through the joints RUA projected, in place of the poses. A job's
+ * pose always names an orientation, which a turning shift can't keep.
+ */
+export function throughJoints(job: Job, arm: string, projected: Map<string, number[]>): Job {
+  const joints = (point: MoveGoalSchemaType): MoveGoalSchemaType =>
+    point.kind === "pose" ? { kind: "joints", joints: projected.get(keyOf(point))! } : point;
+  return jobSchema.parse({
+    steps: job.steps.map((step) => {
+      const action = step.arms[arm];
+      if (action.kind !== "move") return step;
+      const moved = {
+        ...action,
+        goal: joints(action.goal),
+        waypoints: action.waypoints?.map((waypoint) => ({ ...waypoint, at: joints(waypoint.at) })),
+      };
+      return { ...step, arms: { ...step.arms, [arm]: moved } };
+    }),
+  });
 }
 
 /** Seconds from rest to rest over `distance`, with limited speed, acceleration and jerk. */

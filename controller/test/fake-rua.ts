@@ -59,6 +59,7 @@ export const stoppedRun = (stage: string, steps: object[][], more: object = {}) 
 export function fixture({ mode = "disabled", others = [] as string[], capable = true } = {}) {
   const history: string[] = [];
   const jobs: Job[] = [];
+  const previews: { orientation?: unknown }[] = [];
   const notices: string[] = [];
   const known = new Set<string>(); // Jobs that reached the server.
   let session = null as null | {
@@ -106,6 +107,7 @@ export function fixture({ mode = "disabled", others = [] as string[], capable = 
     readiness: "disabled",
     rejectEnable: false,
     badPreview: false,
+    tipped: false,
     afterPreview: () => {},
     submit: async (_signal?: AbortSignal, _arrive?: () => void) => {},
     wait: async (_signal?: AbortSignal) => {},
@@ -220,6 +222,7 @@ export function fixture({ mode = "disabled", others = [] as string[], capable = 
     async previewPoses({ arm, poses }: Parameters<Connection["previewPoses"]>[0]) {
       assert.equal(arm, "left");
       history.push("preview " + poses.length);
+      previews.push(...poses.map(({ pose }) => pose));
       await events.preview();
       events.afterPreview();
       publish();
@@ -237,6 +240,8 @@ export function fixture({ mode = "disabled", others = [] as string[], capable = 
                   position_error_meters: 0.0001,
                   orientation_error_radians: 0,
                   joints: [0, -1, 1, -1, 0],
+                  // Turned about the vertical, and tipped if the test asks for it.
+                  quaternion: events.tipped ? [0.1, 0, 0.1, 0.99] : [0, 0, 0.1, 0.995],
                 },
               },
             },
@@ -295,6 +300,7 @@ export function fixture({ mode = "disabled", others = [] as string[], capable = 
     feedback,
     events,
     jobs,
+    previews,
     history,
     notices,
     join,
