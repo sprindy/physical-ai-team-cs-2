@@ -155,18 +155,24 @@ function createMat({ id }) {
       },
     ]),
   );
-  const svg = el(
-    "svg:svg",
-    { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Pose of ${id} from above and from the side` },
-    el("svg:path", { class: "grid", d: lines.join("") }),
-    el("svg:path", { class: "fold", d: `M0 ${above}H${width}` }),
-    el("svg:path", { class: "table", d: `M0 ${table}H${width}` }),
-    el("svg:text", { x: 26, y: 54 }, "From above"),
-    el("svg:text", { x: 26, y: above + 54 }, "From the side"),
-    el("svg:text", { x: width - 26, y: table + 38, "text-anchor": "end" }, "Squares are 50 mm"),
-    ...Object.values(parts).flatMap(({ arm, joints, tool }) => [arm, joints, tool]),
-  );
-  const node = el("div", { class: "mat" }, svg);
+  const views = Object.entries(parts).map(([view, { arm, joints, tool }]) => {
+    const profile = view === "side";
+    // Keep both projections at the same scale, with the table near the bottom.
+    const top = profile ? height - above : 0;
+    const title = profile ? "From the side" : "From above";
+    return el(
+      "svg:svg",
+      { viewBox: `0 ${top} ${width} ${above}`, role: "img", "aria-label": `${title} · ${id}` },
+      el("svg:path", { class: "grid", d: lines.join("") }),
+      ...(profile ? [
+        el("svg:path", { class: "table", d: `M0 ${table}H${width}` }),
+        el("svg:text", { x: width - 26, y: table + 38, "text-anchor": "end" }, "Squares are 50 mm"),
+      ] : []),
+      arm, joints, tool,
+      el("svg:text", { x: 26, y: top + 54 }, title),
+    );
+  });
+  const node = el("div", { class: "mat" }, ...views);
   return {
     node,
     update(arm) {
