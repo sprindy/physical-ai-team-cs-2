@@ -22,6 +22,7 @@ Plain `npm start` opens an interactive dry run. It uses a practice pose and neve
 | `wave` | Roll the wrist by +8°, then −8° relative to the starting angle, then return. |
 | `turn wrist_roll 5 deg` | Turn a joint by up to 30° either way, from [where it was last sent](#language-and-speed). |
 | `set elbow_flex -12 wrist_roll 30` | Move joints to exact angles in degrees, together. |
+| `shift x 10 z -20` | Move the claw in a straight line and stay there. Up to 100 mm along each axis of `toolMm`. Send it alone. |
 | `status` | Show the arm's state, why it can't move, joint angles and ranges in live mode. |
 | `commands` | List the commands as data, for programs such as the dashboard. |
 | `stop` or Ctrl+C | Interrupt pending work and request a stop. Motors can keep holding. |
@@ -127,6 +128,7 @@ curl http://127.0.0.1:8796/v1/moves -H "x-control-key: $CONTROLLER_KEY" --json '
 | `{"turn": {"wrist_roll": 5}}` | Turn them by up to 30°, from where they were last sent |
 | `{"gripper": 0.4}` | Open the claw to 40% |
 | `{"lift": 20}` | Go up 20 mm and back. Can't follow `joints` or `turn` in the same move |
+| `{"shift": {"x": 10, "z": -20}}` | Move the claw in a straight line and stay, up to 100 mm per axis. Must be the only step |
 | `{"wave": true}` | Roll the wrist both ways and return |
 
 A `202` answer means RUA has the move, not that the arm is moving yet. Ask for the result by ID. A move sent while another runs is refused with `409`. Enabling, resuming and parking take `mode`, `id` and `expires` and work the same way. `resume` also needs the `pause.id` from the state, so it can't undo a newer stop.
@@ -196,7 +198,7 @@ Live replies report `dispatchMs` from starting the checks through job acceptance
 - Acceleration and jerk rise with speed above 8°/s, up to 90°/s² and 375°/s³ at 30°/s. By calculation, a 10° edit takes about 2 s at the default speed and 1.1 s at 30°/s, before network delay.
 - Joints you don't name keep the angles they were last sent to, and turns start from there. If any joint is more than 3° from its own, they all use their measured angles instead. A joint resting up to 2° outside its range is moved just inside, and the reply says so.
 - Joint ranges come from RUA's calibration and show as `null` until it has reported them. RUA checks every joint goal, the table and self-collision again.
-- Each lift uses the measured starting pose, fixes horizontal coordinates and orientation, and previews distinct points up to 5 mm apart together. Actual paths can deviate between points.
+- Each lift or shift starts from the measured pose, keeps the claw's orientation, and previews distinct points up to 5 mm apart together. Actual paths can deviate between points.
 
 **TBD on the real arm:** the delay over RUA Cloud, this arm's calibrated ranges, and how it tracks above 8°/s. Raise the speed in steps, such as 8, 15 and 30°/s.
 

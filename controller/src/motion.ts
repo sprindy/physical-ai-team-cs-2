@@ -25,7 +25,8 @@ export type Start = {
 };
 export type Plan = {
   job: Job;
-  end: { joints: number[]; opening: number | null };
+  /** `tool` is the position a shift goes to, in metres. Its joints aren't known yet. */
+  end: { joints: number[]; opening: number | null; tool?: number[] };
   /** Joints nobody named that must move slightly to be inside their range. */
   adjusted: string[];
 };
@@ -101,6 +102,7 @@ export function plan(actions: Action[], start: Start, speed: Limits): Plan {
   let opening = start.opening;
   let inside = false;
   let edited = false;
+  let reached: number[] | undefined;
 
   const move = (goal: MoveGoalSchemaType, via: MoveGoalSchemaType[] = []) => {
     steps.push({
@@ -149,6 +151,19 @@ export function plan(actions: Action[], start: Start, speed: Limits): Plan {
     move({ kind: "joints", joints });
   };
 
+  /** Points up to 5 mm apart on a straight line from the tool, keeping its orientation. */
+  const straight = ({ position, quaternion }: NonNullable<Start["tool"]>, by: number[]) => {
+    const count = Math.ceil(Math.hypot(...by) / 5);
+    return Array.from(
+      { length: count },
+      (_, i): MoveGoalSchemaType => ({
+        kind: "pose",
+        position: position.map((p, axis) => p + (by[axis] * (i + 1)) / (count * 1000)),
+        orientation: { kind: "quaternion", quaternion },
+      }),
+    );
+  };
+
   for (const action of actions) {
     if ("joints" in action) setJoints(action.joints, false);
     else if ("turn" in action) setJoints(action.turn, true);
@@ -165,22 +180,21 @@ export function plan(actions: Action[], start: Start, speed: Limits): Plan {
         );
       if (!tool) throw new ArmError("unavailable", "Missing tool pose.");
       bringInside();
-      const {
-        position: [x, y, z],
-        quaternion,
-      } = tool;
-      const count = Math.ceil(action.lift / 5);
-      const line = Array.from(
-        { length: count },
-        (_, i): MoveGoalSchemaType => ({
-          kind: "pose",
-          position: [x, y, z + (action.lift * (i + 1)) / (count * 1000)],
-          orientation: { kind: "quaternion", quaternion },
-        }),
-      );
+      const line = straight(tool, [0, 0, action.lift]);
       const via = line.slice(0, -1);
-      move(line[count - 1], via);
+      move(line[line.length - 1], via);
       move({ kind: "joints", joints }, via.reverse());
+    } else if ("shift" in action) {
+      if (actions.length > 1)
+        throw new ArmError(
+          "invalid",
+          "Send a shift as a separate move. Where its joints end up isn't known until it has run.",
+        );
+      if (!tool) throw new ArmError("unavailable", "Missing tool pose.");
+      const by = [action.shift.x ?? 0, action.shift.y ?? 0, action.shift.z ?? 0];
+      const line = straight(tool, by);
+      move(line[line.length - 1], line.slice(0, -1));
+      reached = tool.position.map((p, axis) => p + by[axis] / 1000);
     } else {
       bringInside();
       const wrist = names.indexOf("wrist_roll");
@@ -193,7 +207,7 @@ export function plan(actions: Action[], start: Start, speed: Limits): Plan {
       }
     }
   }
-  return { job: jobSchema.parse({ steps }), end: { joints, opening }, adjusted };
+  return { job: jobSchema.parse({ steps }), end: { joints, opening, tool: reached }, adjusted };
 }
 
 const keyOf = (point: MoveGoalSchemaType) => JSON.stringify(point);
@@ -210,8 +224,8 @@ function* pathOf(job: Job, arm: string) {
 
 /**
  * Previews all distinct Cartesian targets in a single read and returns their
- * joints. Replies describe independent endpoints, so this checks that a lift is
- * continuous in both directions. RUA checks plain joint moves by itself.
+ * joints. Replies describe independent endpoints, so this checks that a lift or
+ * shift is continuous. RUA checks plain joint moves by itself.
  */
 export async function preview(
   client: Pick<RuaClient, "previewPoses">,
@@ -250,7 +264,7 @@ export async function preview(
       out.pose.position_error_meters > 0.001 ||
       (out.pose.orientation_error_radians ?? Infinity) > radians(1)
     )
-      throw new ArmError("refused", "Vertical preview exceeds 1 mm or 1 degree of error.");
+      throw new ArmError("refused", "Preview of the straight line exceeds 1 mm or 1 degree of error.");
     projected.set(key, out.pose.joints);
   }
   let last = start.joints;

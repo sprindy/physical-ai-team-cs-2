@@ -124,6 +124,18 @@ test("feedback age doesn't depend on this computer's clock, but old feedback is 
   assert.equal((await failure(f.c.command("open"))).code, "unavailable");
 });
 
+test("a shift is previewed in full, and one out of reach never starts", async () => {
+  const f = await enabled();
+  await f.c.command("shift x 30 z -40");
+  assert.deepEqual(f.history.slice(-2), ["preview 10", "submit"]);
+  assert.equal(f.jobs.at(-1)!.steps.length, 1);
+  f.events.badPreview = true;
+  const jobs = f.jobs.length;
+  const refused = await failure(f.c.command("shift z -40"));
+  assert.deepEqual([refused.code, refused.moved], ["refused", "no"]);
+  assert.equal(f.jobs.length, jobs);
+});
+
 test("a rejected lift or a change during planning prevents even an earlier claw action", async () => {
   const f = await enabled();
   f.events.badPreview = true;

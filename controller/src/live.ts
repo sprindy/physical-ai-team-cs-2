@@ -661,7 +661,7 @@ export class LiveArm implements Arm {
       } else if (
         arm.controller !== "ik" ||
         !caps?.supports_joint_moves ||
-        ("lift" in action && !caps.supports_pose_moves) ||
+        (("lift" in action || "shift" in action) && !caps.supports_pose_moves) ||
         arm.measured_joints.length !== caps.joint_count
       )
         throw new ArmError("unavailable", "This arm does not support the planned move.");

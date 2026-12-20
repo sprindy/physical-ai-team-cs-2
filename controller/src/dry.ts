@@ -34,7 +34,7 @@ const ranges: Range[] = [
 
 /**
  * A pose to practise on, with no robot or network. Moves finish at once, so it
- * never reports busy, collisions or grasps. The tool position doesn't change.
+ * never reports busy, collisions or grasps. Only a shift changes the tool position.
  */
 export class DryArm implements Arm {
   readonly joints = so101Joints;
@@ -68,6 +68,7 @@ export class DryArm implements Arm {
     const { seconds } = estimate(job, start);
     checkDuration(seconds, longest);
     this.angles = end.joints;
+    if (end.tool) this.tool.position = end.tool;
     this.opening = end.opening ?? this.opening;
     return { dryRun: true, actions: describe(actions), seconds: Number(seconds.toFixed(1)), job };
   }

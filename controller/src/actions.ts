@@ -8,10 +8,13 @@ export type Action =
   | { turn: Record<string, number> }
   | { gripper: number }
   | { lift: number }
+  | { shift: { x?: number; y?: number; z?: number } }
   | { wave: true };
 
 export const maxActions = 6;
 export const lift = { min: 5, max: 30, default: 30, unit: "mm" };
+/** Along each axis of the arm's reported tool position, in one move. */
+export const shift = { min: -100, max: 100, unit: "mm" };
 export const turn = { min: -30, max: 30, default: 5, unit: "deg" };
 /** The SO-101's joints, for dry runs. A live arm reports its own. */
 export const so101Joints = [
@@ -26,17 +29,22 @@ const named = (angle: z.ZodNumber) =>
   z
     .record(z.string(), angle)
     .refine((angles) => Object.keys(angles).length > 0, "Name at least one joint.");
+const along = z.number().min(shift.min).max(shift.max).optional();
 const step = z
   .strictObject({
     joints: named(z.number()).optional(),
     turn: named(z.number().min(turn.min).max(turn.max)).optional(),
     gripper: z.number().min(0).max(1).optional(),
     lift: z.int().min(lift.min).max(lift.max).optional(),
+    shift: z
+      .strictObject({ x: along, y: along, z: along })
+      .refine((by) => Object.values(by).some(Boolean), "Give a distance along x, y or z.")
+      .optional(),
     wave: z.literal(true).optional(),
   })
   .refine(
     (value) => Object.keys(value).length === 1,
-    "Give each step exactly one of joints, turn, gripper, lift or wave.",
+    "Give each step exactly one of joints, turn, gripper, lift, shift or wave.",
   );
 const steps = z.array(step).min(1, "Give at least one step.").max(maxActions);
 
@@ -62,6 +70,7 @@ export function describe(actions: Action[]): string {
       if ("joints" in action) return `set ${angles(action.joints)}`;
       if ("turn" in action) return `turn ${angles(action.turn)}`;
       if ("lift" in action) return `lift ${action.lift} mm`;
+      if ("shift" in action) return `shift ${angles(action.shift)} mm`;
       if ("wave" in action) return "wave";
       if (action.gripper === 1) return "open";
       if (action.gripper === 0) return "close";

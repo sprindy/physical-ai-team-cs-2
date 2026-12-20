@@ -20,16 +20,19 @@ const claw = "(?: (?:the )?(?:claw|gripper|jaws))?";
 const angle = String.raw`([a-z]\w*) (?:(?:to|by) )?(-?\d{1,3}(?:\.\d+)?)(?: ?(?:degrees|deg|°))?`;
 const angles = `((?: ${angle})+)`;
 
-function readAngles(text: string): Record<string, number> {
-  const pairs = [...text.matchAll(new RegExp(` ${angle}`, "g"))];
+const distance = String.raw`([xyz]) (-?\d{1,3}(?:\.\d+)?)(?: ?mm)?`;
+
+function readPairs(text: string, pair: string, what: string): Record<string, number> {
+  const pairs = [...text.matchAll(new RegExp(` ${pair}`, "g"))];
   // "a 10 deg 20" could also be read as a joint called deg. Never run part of it.
-  if (pairs.map(([pair]) => pair).join("") !== text)
-    throw new ArmError("invalid", "Give each joint one angle.");
-  const values = Object.fromEntries(pairs.map(([, joint, degrees]) => [joint, Number(degrees)]));
+  if (pairs.map(([whole]) => whole).join("") !== text)
+    throw new ArmError("invalid", `Give each ${what} one value.`);
+  const values = Object.fromEntries(pairs.map(([, name, value]) => [name, Number(value)]));
   if (Object.keys(values).length !== pairs.length)
-    throw new ArmError("invalid", "Name each joint once.");
+    throw new ArmError("invalid", `Name each ${what} once.`);
   return values;
 }
+const readAngles = (text: string) => readPairs(text, angle, "joint");
 
 // The one place to add a phrase. Parsing, help and the dashboard's buttons all
 // come from this list. A new kind of movement also needs a case in motion.ts.
@@ -84,6 +87,13 @@ export const commands: Command[] = [
     unlisted: true,
     pattern: new RegExp(`^set${angles}$`),
     actions: ([, text]) => [{ joints: readAngles(text) }],
+  },
+  {
+    name: "shift",
+    description: 'Moves the claw straight by up to 100 mm per axis and stays, as in "shift x 10 z -20".',
+    unlisted: true,
+    pattern: new RegExp(`^shift((?: ${distance})+)$`),
+    actions: ([, text]) => [{ shift: readPairs(text, distance, "axis") }],
   },
 ];
 

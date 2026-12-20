@@ -189,6 +189,26 @@ test("vertical path fixes XY and orientation and reverses every waypoint", () =>
   assert.deepEqual(back.waypoints, [...up.waypoints!].reverse());
 });
 
+test("a shift goes straight to one place in small steps and stays there", () => {
+  const { job, end } = plan(parseCommands("shift x 12 y -16 mm z 0"), start, speed);
+  assert.equal(job.steps.length, 1);
+  const { left } = job.steps[0].arms;
+  assert(left.kind === "move" && left.goal.kind === "pose");
+  const round = (position: readonly number[]) => position.map((p) => Math.round(p * 10000) / 10);
+  assert.deepEqual(round(left.goal.position), [172, -6, 290]);
+  assert.deepEqual(round(end.tool!), [172, -6, 290]);
+  assert.deepEqual(left.goal.orientation, { kind: "quaternion", quaternion: [0, 0, 0, 1] });
+  assert.deepEqual(
+    left.waypoints!.map(({ at }) => at.kind === "pose" && round(at.position)),
+    [[163, 6, 290], [166, 2, 290], [169, -2, 290]],
+  );
+  assert.equal(describe(parseCommands("shift z -20")), "shift z -20 mm");
+  for (const phrase of ["shift", "shift z 0", "shift z 101", "shift w 5", "shift x 5 x 6"])
+    assert.throws(() => parseCommands(phrase), phrase);
+  assert.throws(() => steps("open then shift z 10"), /separate move/);
+  assert.throws(() => steps("shift z 10", { ...start, tool: null as never }), /tool pose/);
+});
+
 test("wave uses only the named wrist joint, never the jaw", () => {
   assert.deepEqual(goals("wave").map((joints) => joints[4]), [8, -8, 0]);
   for (const { arms } of steps("wave")) {
