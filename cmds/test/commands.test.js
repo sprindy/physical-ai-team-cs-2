@@ -161,6 +161,38 @@ test("a box is felt only against two taught boxes that feel different", async ()
   assert.deepEqual((await commands["feel-empty"](empty)).feel, { soft: { opening: 0.4, load: 1.2 } });
 });
 
+test("teaching how a box feels only closes the claw on one held in it, and opens again", async () => {
+  // Nothing taught, no camera: the box is in someone's hand, between the jaws.
+  const world = simulate("feel-full");
+  const asked = [];
+  const taught = await commands["feel-full"]({
+    arm: world.arm,
+    hold: async (step) => {
+      asked.push([step, world.moves.length]);
+      return true;
+    },
+  });
+  assert.deepEqual(world.moves, [{ gripper: 0 }, { gripper: 1 }], "the arm goes nowhere");
+  assert.deepEqual(asked, [["grab", 0], ["release", 1]], "it waits for the box, and for a hand under it");
+  assert.deepEqual(taught.reading, { opening: 0.5, load: 9 });
+  assert.equal(world.pictures, 0);
+
+  // A claw that was closed opens first. With nobody ready to catch it, it keeps hold.
+  const closed = simulate("feel-empty");
+  closed.drop();
+  const kept = await commands["feel-empty"]({ arm: closed.arm, hold: async (step) => step === "grab" });
+  assert.deepEqual(closed.moves, [{ gripper: 1 }, { gripper: 0 }]);
+  assert.deepEqual(kept.feel, { soft: { opening: 0.4, load: 1.2 } });
+
+  // No box between the jaws, or nobody to say it is there: nothing is taught.
+  const nothing = simulate("feel-empty");
+  nothing.boxes.length = 0;
+  await assert.rejects(commands["feel-empty"]({ arm: nothing.arm }), { code: "missed" });
+  const refused = simulate("feel-empty");
+  await assert.rejects(commands["feel-empty"]({ arm: refused.arm, hold: async () => false }), { code: "declined" });
+  assert.deepEqual(refused.moves, []);
+});
+
 test("without load readings the claw's opening alone tells the boxes apart", async () => {
   const world = simulate("box-check");
   const { state } = world.arm;

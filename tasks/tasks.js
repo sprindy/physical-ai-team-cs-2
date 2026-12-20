@@ -37,6 +37,7 @@ const HOLDING = 0.05; // A claw open wider than this after closing has something
 const SAME_BOX_MM = 25; // A box seen this close to where one was put down is that box.
 const LOAD_READINGS = 3; // The arm's load is read this many times,
 const LOAD_PAUSE_MS = 120; // this far apart, as a single reading jumps about.
+const LET_GO_MS = 2_500; // For a hand to leave a box that the claw has just closed on.
 
 const opposite = { in: "out", out: "in" };
 const place = { in: "on the pad", out: "outside the pad" };
@@ -574,6 +575,39 @@ export async function examine(run, { sideFor = () => null, overview, judge = tru
   run.felt.push({ x: toolMm[0], y: toolMm[1] });
   if (doubt) throw doubt;
   return { kind: verdict?.kind ?? null, sure: verdict?.sure ?? null, reading, from, to, frame: await lookOverhead(run) };
+}
+
+/**
+ * Feels a box that someone holds between the open jaws, to teach what its kind
+ * feels like. Only the claw moves: it closes on the box and opens again. The
+ * arm doesn't look for a box or go anywhere, so it needs no camera and nothing
+ * taught. `hold("grab")` waits until the box is in place and `hold("release")`
+ * until a hand is under it again. Without `hold`, as in a rehearsal, it doesn't
+ * wait. Returns the reading that `pick` leaves for a box the arm found itself.
+ */
+export async function feelInHand({ arm, signal, say = () => {}, stage = () => {}, hold = async () => true }) {
+  const run = { arm, signal };
+  stage("feel");
+  if (!((await readArm(run)).gripper >= 0.8)) {
+    say("Opening the claw.");
+    await move(run, [{ gripper: 1 }]);
+  }
+  if (!(await hold("grab"))) throw new TaskError("declined", "Not started. The claw didn't close.");
+  const empty = await restingLoads(run);
+  say("Closing the claw on the box.");
+  const { outcome } = await move(run, [{ gripper: 0 }]);
+  const { gripper } = await readArm(run);
+  if (outcome !== "contact" || !(gripper >= HOLDING)) {
+    await move(run, [{ gripper: 1 }]);
+    throw new TaskError("missed", "The claw closed without a box in it. Hold the box between the jaws and try again.");
+  }
+  // The arm has to carry the box by itself for its weight to show.
+  await sleep(LET_GO_MS, undefined, { signal });
+  const reading = readingOf({ opening: gripper, empty, holding: await restingLoads(run) });
+  say(`Felt it: ${describe(reading)}.`);
+  if (await hold("release")) await move(run, [{ gripper: 1 }]);
+  else say("The claw still holds the box. Open it once a hand is under it.");
+  return reading;
 }
 
 async function moveOne(run, zone) {

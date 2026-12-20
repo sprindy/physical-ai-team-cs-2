@@ -83,10 +83,13 @@ const LEARN = {
   skips: ["setup", "overhead"],
 };
 
-// The two boxes every other one is compared with. Each runs like a mission.
+// The two boxes every other one is compared with. Each runs like a mission, but
+// only the claw moves: it closes on a box someone holds between the jaws, and
+// opens again. So they need no camera and nothing learned about the table.
+const IN_HAND = ["feel", "setup", "wrist", "overhead"];
 const TEACH = [
-  { name: "feel-empty", title: "Teach an empty box", to: null, batch: false, feels: true, teaches: "soft", skips: ["feel"] },
-  { name: "feel-full", title: "Teach a full box", to: null, batch: false, feels: true, teaches: "hard", skips: ["feel"] },
+  { name: "feel-empty", title: "Teach an empty box", to: null, batch: false, feels: true, teaches: "soft", inHand: true, skips: IN_HAND },
+  { name: "feel-full", title: "Teach a full box", to: null, batch: false, feels: true, teaches: "hard", inHand: true, skips: IN_HAND },
 ];
 
 /** A request that can't be carried out as sent, with the HTTP status to answer. */
@@ -458,7 +461,9 @@ export function createMissions({
     const { checks, arm, setup, robotId, start } = await inspect(kit);
     const blocker = checks.find((check) => blocks(check, current.mission));
     if (blocker) throw failure("preflight", `${blocker.label}: ${blocker.detail}`);
-    const cameras = await kit.openCameras({ robot: robotId, api, timing: CAMERA_TIMING });
+    const cameras = current.mission.inHand
+      ? null
+      : await kit.openCameras({ robot: robotId, api, timing: CAMERA_TIMING });
     return { arm, cameras, setup, start };
   }
 
@@ -567,7 +572,7 @@ export function createMissions({
         if (view.park) await park(current);
         return finish(current, "done", { result: learned, stage: null });
       }
-      if (live && !context.setup) {
+      if (live && !context.setup && !mission.inHand) {
         note(current, "First mission on this table. The arm learns from a box under its claw first.");
         await learn(kit, current, context);
         context.setup = await kit.readSetup(setupFile);
@@ -592,10 +597,15 @@ export function createMissions({
             }
           : undefined,
         confirmDrop: view.askDrop ? (zone) => ask(current, { kind: "drop", zone }) : undefined,
+        // Teaching by hand waits for the box to be held in place, and for a
+        // hand under it again before the claw lets go.
+        hold: live ? (step) => ask(current, { kind: step === "grab" ? "hold" : "release" }) : undefined,
       });
       // Only what a real arm felt is kept. The simulation's numbers are made up.
+      // The other kind of box stays as it was taught.
       if (live && result.feel) {
-        await kit.saveSetup({ ...(await kit.readSetup(setupFile)), feel: result.feel }, setupFile);
+        const saved = await kit.readSetup(setupFile);
+        await kit.saveSetup({ ...saved, feel: { ...saved.feel, ...result.feel } }, setupFile);
         inspectedAt = -Infinity;
       }
       const summary = summarize(result, mission);
@@ -864,7 +874,8 @@ export function createMissions({
           // checked by a person unless whoever starts it says otherwise.
           askDrop: askDrop ?? live,
           // Motors are off between missions, if this dashboard is the one switching them.
-          park: live && Boolean(operatorKey) && (park ?? true),
+          // Not after teaching by hand: the arm went nowhere, and the next box follows.
+          park: live && Boolean(operatorKey) && !mission.inHand && (park ?? true),
           parked: null,
           state: "starting",
           stage: null,

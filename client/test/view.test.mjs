@@ -193,6 +193,10 @@ test("a question says what is being agreed to", () => {
   assert.match(describePrompt({ kind: "start", stops: 9, counts: null }, { mode: "live" }).text, /one box/);
   assert.match(start.text, /First the claw opens and the arm goes to its start position/);
   assert.equal(describePrompt({ kind: "claw" }, { mode: "live" }).yes, "Open it");
+  const hold = describePrompt({ kind: "hold" }, { mode: "live", teaches: "hard" });
+  assert.match(hold.title, /a box with something inside between the jaws/);
+  assert.match(hold.text, /Nothing else moves/);
+  assert.equal(describePrompt({ kind: "release" }, { mode: "live", teaches: "hard" }).no, "Keep it closed");
   assert.match(describePrompt({ kind: "learn", sweep: 45 }, { mode: "live" }).text, /under the open jaws.*turns 45° each way/);
   const drop = describePrompt({ kind: "drop", zone: "out" }, { mode: "live" });
   assert.match(drop.text, /fully outside the arena.*hides it/);

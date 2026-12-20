@@ -1,6 +1,6 @@
 import { TaskError } from "../tasks/errors.js";
 import { KINDS } from "../tasks/feel.js";
-import { checkOpen, examine, lookOverhead, runTask, transfer, withTaskSession } from "../tasks/tasks.js";
+import { checkOpen, examine, feelInHand, lookOverhead, runTask, transfer, withTaskSession } from "../tasks/tasks.js";
 import { inventory } from "./inventory.js";
 
 // The round this table plays: a box with something inside is hazardous and
@@ -15,11 +15,22 @@ export const commands = {
   "hazards-in": (options) => sortAll(options),
   "box-check": (options) => feelOne(options, "check_box"),
   // What the arm compares every other box with. The caller saves `feel` in the setup.
-  "feel-empty": (options) => feelOne(options, "teach_feel", "soft"),
-  "feel-full": (options) => feelOne(options, "teach_feel", "hard"),
+  "feel-empty": (options) => teachInHand(options, "soft"),
+  "feel-full": (options) => teachInHand(options, "hard"),
 };
 
 const zonesIn = (frame) => frame && frame.boxes.map((seen) => seen.zone);
+
+/**
+ * Teaches how a kind of box feels from one held between the open jaws by hand.
+ * The claw closes on it and opens again, and nothing else moves.
+ */
+async function teachInHand(options, teach) {
+  const reading = await feelInHand(options);
+  options.say?.(`That is how ${KINDS[teach]} feels.`);
+  const feel = { ...options.setup?.feel, [teach]: reading };
+  return { task: "teach_feel", outcome: "taught", kind: teach, reading, feel, from: null, to: null, overhead: null };
+}
 
 /** Picks one box up, feels it and puts it back. With `teach`, that is how its kind feels. */
 async function feelOne(options, task, teach = null) {

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMissions, loadToolkit, MISSIONS } from "../lib/missions.mjs";
 import { createInterpreter } from "../lib/voice.mjs";
-import { batchScene } from "../../cmds/simulation.js";
+import { batchScene, handScene } from "../../cmds/simulation.js";
 import { createWorld, onPad } from "../../tasks/test/world.js";
 
 const closing = [];
@@ -585,6 +585,50 @@ test("the first mission on a table learns from the box under the claw, then move
   const failed = await until((state) => state.id !== done.id && over(state));
   assert.equal(failed.error.code, "setup");
   assert.match(failed.error.message, /doesn't see one box under the claw/);
+});
+
+test("teaching how a box feels moves only the claw, on a box held in it", async () => {
+  // A table the arm has learned nothing about, and no camera to be had.
+  const setupFile = join(tmpdir(), `feel-${process.pid}-${Date.now()}.json`);
+  closing.push(() => rm(setupFile, { force: true }));
+  const taught = {};
+  for (const [mission, hard] of [["feel-empty", false], ["feel-full", true]]) {
+    const world = handScene(hard);
+    const controller = await startController(world);
+    controller.state = "off";
+    const missions = liveMissions(world, controller, {
+      operatorKey: controller.operatorKey,
+      setupFile,
+      listCameras: () => [],
+      toolkit: async () => ({
+        ...(await loadToolkit()),
+        openCameras: async () => {
+          throw new Error("teaching by hand asked for a camera");
+        },
+      }),
+    });
+    const { until } = follow(missions);
+    const begun = missions.start({ mission, mode: "live", park: true });
+    assert.equal(begun.park, false, "the arm went nowhere, so it has nowhere to come back from");
+    const holding = await until(({ prompt }) => prompt?.kind === "hold");
+    assert.deepEqual(world.moves, [], "the claw waits for the box");
+    assert.equal(controller.state, "ready", "with the motors on, holding where it is");
+    missions.answer({ prompt: holding.prompt.id, yes: true });
+    const releasing = await until(({ prompt }) => prompt?.kind === "release");
+    assert.deepEqual(world.moves, [{ gripper: 0 }]);
+    missions.answer({ prompt: releasing.prompt.id, yes: true });
+    const done = await until(over);
+    assert.equal(done.state, "done", done.error?.message);
+    assert.deepEqual(world.moves, [{ gripper: 0 }, { gripper: 1 }]);
+    assert.equal(controller.state, "ready", "not parked");
+    taught[mission] = done.result.reading;
+  }
+  // Both kinds are kept, the second without losing the first.
+  assert.deepEqual(JSON.parse(await readFile(setupFile, "utf8")).feel, {
+    soft: { opening: 0.4, load: 1.2 },
+    hard: { opening: 0.5, load: 9 },
+  });
+  assert.deepEqual(taught, { "feel-empty": { opening: 0.4, load: 1.2 }, "feel-full": { opening: 0.5, load: 9 } });
 });
 
 test("the grip height comes from the height of the boxes on this table", async () => {

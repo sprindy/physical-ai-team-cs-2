@@ -146,7 +146,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     el(
       "p",
       { class: "hint" },
-      "Once per kind of box. Leave only that box on the table, within the arm's sweep. The arm picks it up, notes where the claw stopped on it and how much load it added, and puts it back.",
+      "Once per kind of box. Hold the box between the open jaws, clear of the table. The claw closes on it, notes where it stopped and how much load the box added, and opens again. Nothing else moves.",
     ),
   );
   const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, learn, teach, power, keyForm);

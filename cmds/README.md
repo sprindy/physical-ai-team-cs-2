@@ -28,7 +28,7 @@ belongs on the arena. An empty one is safe and stays outside.
 | --- | --- |
 | `hazards-in` | Feels every box once. Hazardous ones go onto the arena, safe ones off it. A box already on its side is put back down where it was |
 | `box-check` | Picks one box up, says which kind it is and puts it back |
-| `feel-empty`, `feel-full` | Teach how each kind feels, from the only box on the table. Run both once per table, live. `hazards-in` and `box-check` refuse to start without them |
+| `feel-empty`, `feel-full` | Teach how each kind feels, from a box you hold between the open jaws. The claw closes on it and opens again, and nothing else moves. Run both once per table, live. `hazards-in` and `box-check` refuse to start without them |
 
 The arm tells the kinds apart by feel (`../tasks/feel.js`). While it holds a
 box at the working height it reads where the claw stopped on it, and how much

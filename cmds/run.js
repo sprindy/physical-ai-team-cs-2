@@ -14,7 +14,7 @@ const HELP = `Usage: node cmds/run.js <command> [--live] [--setup FILE] [--api U
   hazards-in Feel every box. Ones with something inside go onto the tablet,
              empty ones off it.
   box-check  Pick one box up, say whether something is inside and put it back.
-  feel-empty Teach how an empty box feels, from the one box on the table.
+  feel-empty Teach how an empty box feels, from one you hold between the jaws.
   feel-full  Teach how a box with something inside feels, likewise.
 
 Commands simulate by default. Live runs need CONTROLLER_KEY, a taught arm
@@ -63,7 +63,14 @@ async function main() {
     return yes(`Can you see the entire drop spot clear and fully ${where} the border? Lower and release?`);
   };
   try {
-    const result = await commands[skill]({ ...operator, confirm, confirmDrop });
+    // Teaching by hand: the claw closes on a box someone holds, and opens again.
+    const hold = (step) =>
+      yes(
+        step === "grab"
+          ? "Hold the box between the open jaws, clear of the table, and let go once the claw has closed. Close it now?"
+          : "Is a hand under the box? Open the claw?",
+      );
+    const result = await commands[skill]({ ...operator, confirm, confirmDrop, hold });
     if (result.feel) {
       await saveSetup({ ...operator.setup, feel: result.feel }, values.setup);
       say("Saved how that box feels.");

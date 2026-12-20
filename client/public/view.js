@@ -502,6 +502,20 @@ export function missionAdvice({ state, mode, error, stop, parked }) {
 
 /** The question a mission is waiting on, and what each answer does. */
 export function describePrompt({ kind, counts, stops, zone, sweep }, { mode, feels, teaches }) {
+  if (kind === "hold")
+    return {
+      title: `Is ${KINDS[teaches] ?? "the box"} between the jaws?`,
+      text: "Hold it between the open jaws, clear of the table. Let go as soon as the claw has closed, so that the arm feels its weight. Nothing else moves.",
+      yes: "Close the claw",
+      no: "Cancel",
+    };
+  if (kind === "release")
+    return {
+      title: "Open the claw?",
+      text: "It has felt the box. Put a hand under it first.",
+      yes: "Open it",
+      no: "Keep it closed",
+    };
   if (kind === "claw")
     return {
       title: "Open the claw?",

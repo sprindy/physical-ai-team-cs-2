@@ -3,11 +3,18 @@ import { createWorld, taught } from "../tasks/test/world.js";
 export function simulate(command) {
   if (command === "boxes-in" || command === "boxes-out") return batchScene(command === "boxes-out");
   if (command === "hazards-in") return sortScene();
+  if (command === "feel-empty" || command === "feel-full") return handScene(command === "feel-full");
   const outside = { x: 160, y: 192, angle: 35 };
-  const box = { "box-in": outside, "box-check": { ...outside, hard: true }, "feel-empty": outside, "feel-full": { ...outside, hard: true } }[
-    command
-  ] ?? { x: 250, y: 30, angle: 70 };
+  const box = { "box-in": outside, "box-check": { ...outside, hard: true } }[command] ?? { x: 250, y: 30, angle: 70 };
   const world = createWorld({ boxes: [box], phone: true });
+  world.setup = taught();
+  return world;
+}
+
+/** A box held between the open jaws, as someone teaching how it feels holds it. */
+export function handScene(hard) {
+  // The simulated claw meets a box at grip height, here over the arena.
+  const world = createWorld({ boxes: [{ x: 260, y: 0, angle: 0, hard }], start: { z: 28 } });
   world.setup = taught();
   return world;
 }

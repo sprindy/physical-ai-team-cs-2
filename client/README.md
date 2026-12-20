@@ -128,8 +128,10 @@ TBD, as for the [tasks](../tasks/README.md) the missions run.
 The Mission tab also offers **Contain the hazards** and **Check one box**,
 described in [`../cmds/README.md`](../cmds/README.md#hazardous-and-safe-boxes).
 Both wait until the arm has been taught an empty box and a box with something
-inside, with the two Teach buttons in the checklist. Each takes one pickup of
-the only box on the table.
+inside, with the two Teach buttons in the checklist. For each, hold the box
+between the open jaws, clear of the table, and let go once the claw has
+closed on it. The claw notes how the box feels and opens again when you say
+a hand is under it. The arm goes nowhere and needs no camera for this.
 
 **Speak a command** listens for one phrase, and the field beside it takes a
 typed one: "contain the hazards", "check this box", "all boxes in", "clear the
