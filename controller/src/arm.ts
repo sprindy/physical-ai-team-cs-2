@@ -14,11 +14,15 @@ export type Snapshot = {
   reason: string | null;
   pause: Pause | null;
   power: "on" | "off" | "unknown";
-  /** Angles in degrees. Limits are null until RUA has reported them. */
+  /**
+   * Angles in degrees. Limits are null until RUA has reported them. `effort` is
+   * the motor's load in percent of its rated load, or null if nothing reports it.
+   */
   joints: {
     name: string;
     angle: number | null;
     target: number | null;
+    effort: number | null;
     min: number | null;
     max: number | null;
   }[];

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { createApp } from "./lib/app.mjs";
 import { openArm } from "./lib/arm.mjs";
 import { createCommands } from "./lib/commands.mjs";
@@ -28,6 +29,8 @@ Usage: node server.mjs [options]
                          opening the arm from here (CONTROLLER_API). It is
                          started with npm run live, on http://127.0.0.1:8796
   --setup <file>         What the arm was taught. Default: ../tasks/setup.json
+  --no-local-control     Ask for the control key on this computer too. Use it
+                         behind a proxy that passes requests on as localhost
   --refresh <seconds>    How often to ask RUA for readings and pictures
                          (REFRESH_SECONDS). Default: ${REFRESH_MS / 1000}. Raise it if RUA
                          answers that there are too many requests
@@ -40,8 +43,23 @@ terminal uses to teach the arm. Otherwise a new one is printed at each start.
 With --controller-api, missions need that controller's control key instead:
 set CONTROLLER_KEY to it, or paste it into the tab.`;
 
+/**
+ * Closes the connection that `rua connect` keeps open on this computer, if
+ * there is one. RUA lets one client hold the robot, and the missions need it.
+ * Returns whether one was closed.
+ */
+async function disconnectCli(apiUrl, robot) {
+  const { stdout } = await promisify(execFile)(
+    "rua",
+    ["disconnect", "--api-url", apiUrl, "--robot", robot],
+    { timeout: 15_000 },
+  );
+  return JSON.parse(stdout).disconnected === true;
+}
+
 async function main() {
   const { values } = parseArgs({
+    allowNegative: true,
     options: {
       robot: { type: "string", default: process.env.RUA_ROBOT },
       "api-url": {
@@ -59,6 +77,7 @@ async function main() {
       "controller-api": { type: "string", default: process.env.CONTROLLER_API },
       arm: { type: "string" },
       setup: { type: "string" },
+      "local-control": { type: "boolean", default: true },
       refresh: { type: "string", default: process.env.REFRESH_SECONDS || String(REFRESH_MS / 1000) },
       help: { type: "boolean", default: false },
     },
@@ -103,6 +122,7 @@ async function main() {
     robot,
     listCameras: feed.cameras,
     tableMm: feed.tableHeight,
+    releaseArm: () => disconnectCli(apiUrl, robot.id),
     controllerUrl: arm?.url ?? (values["controller-api"] ?? "http://127.0.0.1:8796").replace(/\/+$/, ""),
     controllerKey: arm?.keys.control ?? controllerKey,
     operatorKey: arm?.keys.operator,
@@ -110,7 +130,8 @@ async function main() {
     log: console.log,
   });
 
-  const app = createApp({ feed, cameras, commands, missions, controlKey, key, localOnly });
+  const localControl = values["local-control"];
+  const app = createApp({ feed, cameras, commands, missions, controlKey, key, localOnly, localControl });
   app.on("error", (error) => {
     console.error(
       error.code === "EADDRINUSE"
@@ -132,11 +153,15 @@ async function main() {
     const view = key ? { key } : {};
     const control = { ...view, control: controlKey };
     console.log(`Watching ${robot.alias ?? robot.location_name ?? robot.id}`);
-    console.log(`  Watch, this computer:   ${link("localhost", view)}`);
+    console.log(
+      localControl
+        ? `  This computer, control: ${link("localhost", view)}`
+        : `  Watch, this computer:   ${link("localhost", view)}`,
+    );
     if (!localOnly)
       for (const name of hosts)
         console.log(`  Watch, share this:      ${link(name, view)}`);
-    console.log(`  Control, this computer: ${link("localhost", control)}`);
+    if (!localControl) console.log(`  Control, this computer: ${link("localhost", control)}`);
     if (!localOnly)
       for (const name of hosts)
         console.log(`  Control, other devices: ${link(name, control)}`);

@@ -158,13 +158,15 @@ function summarize(result, mission) {
  * checking what a mission needs costs RUA nothing. With `operatorKey`, which the
  * dashboard has only for an arm it opened itself, the page can also turn the
  * motors on and park the arm. `tableMm` returns the table's height as RUA
- * reports it.
+ * reports it. `releaseArm` closes another connection of this computer to the
+ * robot, such as `rua connect`, and says whether there was one.
  */
 export function createMissions({
   api = null,
   robot = null,
   listCameras = () => [],
   tableMm = () => null,
+  releaseArm = async () => false,
   boxMm = BOX_MM,
   controllerUrl = "http://127.0.0.1:8796",
   controllerKey = "",
@@ -567,6 +569,10 @@ export function createMissions({
   /** Turns on the motors of a resting arm, which then holds where it is. */
   async function wake(current, { start }) {
     if (!start) return;
+    // RUA lets one client hold the robot. A rua connect left open on this
+    // computer would keep the motors from coming on.
+    if (await releaseArm().catch(() => false))
+      note(current, "Closed this computer's rua connect, as only one client may hold the arm.");
     note(
       current,
       start === "enable"

@@ -158,7 +158,7 @@ export function createCommandPanel(container) {
     const { level, text } = describeControl(control);
     notice.dataset.level = level;
     setText(notice, text);
-    stopBar.hidden = stopNote.hidden = !controlKey;
+    stopBar.hidden = stopNote.hidden = !control?.canSend;
     if (control?.commands.length) commands = control.commands;
     sequence.hidden = commands.length === 0;
     if (control?.example) phrase.placeholder = control.example;
@@ -172,7 +172,7 @@ export function createCommandPanel(container) {
     if (document.hidden) return;
     const mine = ++asked;
     const answer = await fetch(api("commands"), {
-      headers: controlKey ? { "x-control-key": controlKey } : {},
+      headers: { "x-control-key": controlKey },
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     })
       .then((response) => (response.ok ? response.json() : null))

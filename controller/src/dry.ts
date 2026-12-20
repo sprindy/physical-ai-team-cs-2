@@ -126,6 +126,7 @@ export class DryArm implements Arm {
         name,
         angle: degrees(this.angles[i]),
         target: degrees(this.angles[i]),
+        effort: null,
         ...showRange(ranges[i]),
       })),
       gripper: this.opening,

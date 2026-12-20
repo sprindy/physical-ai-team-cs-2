@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { afterEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createApp } from "../lib/app.mjs";
@@ -452,7 +452,11 @@ test("a mission wakes the arm, starts from one place with the claw open and park
 test("an arm left with its motors on is taken over, but one that was stopped waits for a person", async () => {
   const world = batchScene(false);
   const controller = await startController(world);
-  const missions = liveMissions(world, controller, { operatorKey: controller.operatorKey });
+  let released = 0;
+  const missions = liveMissions(world, controller, {
+    operatorKey: controller.operatorKey,
+    releaseArm: async () => ++released > 0,
+  });
   const arm = async () => (await missions.list()).live.checks.find(({ id }) => id === "arm");
   controller.state = "paused";
   assert.equal((await arm()).ok, false);
@@ -468,8 +472,11 @@ test("an arm left with its motors on is taken over, but one that was stopped wai
   });
   const { until } = follow(missions);
   missions.start({ mission: "box-in", mode: "live", park: false });
-  await until(({ prompt }) => prompt);
+  const waiting = await until(({ prompt }) => prompt);
   assert.equal(controller.state, "ready");
+  // A rua connect left open on this computer would have kept the arm from it.
+  assert.equal(released, 1);
+  assert.ok(waiting.log.some(({ text }) => /Closed this computer's rua connect/.test(text)));
   await missions.stop();
   await until(over);
 });
@@ -624,7 +631,7 @@ test("stopping a live mission tells the controller, and closing the dashboard st
 });
 
 /** The dashboard's HTTP side with nothing behind it but the missions. */
-async function startApp(missions) {
+async function startApp(missions, options = {}) {
   const quiet = { subscribe: () => () => {} };
   const sent = [];
   const app = createApp({
@@ -633,6 +640,7 @@ async function startApp(missions) {
     commands: { ...quiet, list: async () => ({}), run: (wanted) => (sent.push(wanted), { id: "1" }) },
     missions,
     controlKey: "control",
+    ...options,
   });
   await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
   closing.push(() => {
@@ -680,6 +688,29 @@ test("anyone can watch a mission, and only the control link can run one", async 
 
   assert.equal((await post("/api/mission", { action: "dismiss" })).status, 200);
   assert.equal((await fetch(`${origin}/api/mission/frames/overhead`)).status, 404);
+});
+
+test("the computer that runs the dashboard needs no key, and no other website can borrow that", async () => {
+  const missions = rehearsal({ simStepMs: 0 });
+  const { origin, post } = await startApp(missions, { localControl: true });
+  const asked = { action: "start", mission: "box-in", mode: "simulation" };
+  // A page opened here as localhost: any key, even none, as long as the header is sent.
+  assert.equal((await (await fetch(`${origin}/api/mission`, { headers: { "x-control-key": "" } })).json()).canSend, true);
+  assert.equal((await (await fetch(`${origin}/api/mission`)).json()).canSend, false, "a plain link from elsewhere has no header");
+  assert.equal((await post("/api/mission", asked, "")).status, 202);
+  await follow(missions).until(over);
+
+  // A website that points its own name at this computer still sends that name.
+  const status = await new Promise((resolve, reject) => {
+    const { port } = new URL(origin);
+    const sent = httpRequest(
+      { host: "127.0.0.1", port, path: "/api/mission", method: "POST", headers: { host: "evil.example", "x-control-key": "", "content-type": "application/json" } },
+      (response) => resolve(response.statusCode),
+    );
+    sent.on("error", reject);
+    sent.end(JSON.stringify(asked));
+  });
+  assert.equal(status, 403);
 });
 
 test("a stop from the Commands tab ends the mission, and other commands wait for it", async () => {

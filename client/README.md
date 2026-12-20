@@ -24,6 +24,11 @@ It prints two kinds of link:
 - **Control** links can move the arm. Give them only to people you trust. The
   key changes at each start unless you set `CONTROL_KEY`.
 
+On the computer that runs it, `http://localhost:8795/` can control without a
+key, so a restart doesn't lock your own page out. A page that can only watch
+says so at the top of the Mission tab. Start it with `--no-local-control`
+behind a proxy that passes requests on as localhost.
+
 People need only a browser on the same network. If a link doesn't load for them,
 allow incoming connections for Node in your firewall. Some venue networks also
 block traffic between devices.
@@ -83,9 +88,10 @@ Every mission then runs the same way, so there is nothing to check before it:
 
 The tab lists what a mission still needs, above the buttons it holds back: one
 live arm camera, a phone streaming as `overhead` for the all-box missions, and
-the arm free. Only one client may hold the robot, so while the RUA viewer or
-`rua connect` is connected the motors don't come on. Disconnect that one
-first, for example with `rua disconnect`.
+the arm free. Only one client may hold the robot. A mission closes a
+`rua connect` left open on this computer before it takes the arm, and says so
+in its log. The RUA viewer or a connection from another computer has to be
+disconnected by whoever opened it, or the motors don't come on.
 
 **Turn the motors on**, **Resume** and **Park and turn the motors off** are
 also on the tab. Parking opens the claw and returns home first, so use it only

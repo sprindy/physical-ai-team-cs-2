@@ -95,7 +95,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     "Park the arm and turn its motors off when it's done",
   );
   const cards = el("div", { class: "missions" });
-  const reason = el("p", { class: "hint", role: "status" });
+  const reason = el("p", { class: "watching-only", role: "status" });
   const problem = el("p", { class: "problem", role: "alert" });
   // What the arm still needs comes before the buttons it holds back.
   const checksTitle = el("strong");
@@ -140,11 +140,11 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     "div",
     { class: "launcher" },
     el("h2", {}, "Start a mission"),
+    reason,
     checklist,
     cards,
     el("label", { for: "ask-drop", class: "check" }, dropBox, "Ask me before each box is put down"),
     parkLabel,
-    reason,
   );
 
   const log = el("ol", { class: "activity mission-log" });
@@ -418,7 +418,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   async function look() {
     if (document.hidden) return;
     const answer = await fetch(api("mission"), {
-      headers: controlKey ? { "x-control-key": controlKey } : {},
+      headers: { "x-control-key": controlKey },
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     })
       .then((response) => (response.ok ? response.json() : null))

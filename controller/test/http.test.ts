@@ -52,7 +52,7 @@ test("an app can read the arm, edit joints and read the result", async () => {
   assert.equal(before.mode, "dry");
   assert.equal(before.state, "ready");
   assert.deepEqual(before.speed, { default: 8, max: 30 });
-  assert.deepEqual(before.joints[2], { name: "elbow_flex", angle: 85.9, target: 85.9, min: -96.8, max: 96.8 });
+  assert.deepEqual(before.joints[2], { name: "elbow_flex", angle: 85.9, target: 85.9, effort: null, min: -96.8, max: 96.8 });
   const sent = await move({ speed: 20, steps: [{ joints: { elbow_flex: -12, wrist_roll: 30 } }, { gripper: 0.4 }] });
   assert.equal(sent.status, 202);
   const done = (await get(`/v1/requests/${sent.body.id}?wait=5`)).body;

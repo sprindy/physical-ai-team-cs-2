@@ -873,6 +873,7 @@ export class LiveArm implements Arm {
           name,
           angle: arm ? degrees(arm.measured_joints[i]) : null,
           target: arm?.commanded_joints ? degrees(arm.commanded_joints[i]) : null,
+          effort: arm?.measured_joint_efforts?.[i] ?? null,
           ...(range ? showRange(range) : { min: null, max: null }),
         };
       }),

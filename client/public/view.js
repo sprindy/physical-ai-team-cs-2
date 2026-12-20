@@ -503,7 +503,7 @@ export function describePrompt({ kind, counts, stops, zone, sweep }, { mode }) {
 export function describeLaunch(control, mission, mode) {
   if (!control) return "Looking for the mission runner.";
   if (!control.canSend)
-    return "You can watch. To run a mission, open the control link printed where the dashboard was started.";
+    return "This page can only watch. To run a mission, open the dashboard on the computer that runs it, or use the control link it printed when it started. That link changes at each start.";
   const failing = control.live.checks.find(
     ({ ok, needs }) => !ok && (needs === "all" || (needs === "batch" && mission.batch)),
   );

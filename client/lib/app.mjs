@@ -35,6 +35,11 @@ const sameKey = (given, wanted) => timingSafeEqual(digest(given), digest(wanted)
  * running a mission always needs `controlKey`, in a header other websites can't
  * send. `localOnly` refuses other host names, so a website can't read it
  * through DNS rebinding. Without `missions` there is no game loop to run.
+ *
+ * With `localControl`, a page opened on this computer as localhost needs no
+ * key, since the key changes at each start and whoever sits here started it.
+ * Another website still can't use that: it can't send the header, and through
+ * DNS rebinding it would send its own host name.
  */
 export function createApp({
   feed,
@@ -44,9 +49,16 @@ export function createApp({
   controlKey,
   key = null,
   localOnly = false,
+  localControl = false,
 }) {
-  const canSend = (request) =>
-    sameKey(request.headers["x-control-key"] ?? "", controlKey);
+  const isHere = ({ socket, headers }) =>
+    ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(socket.remoteAddress) &&
+    isLoopback(headers.host?.replace(/:\d+$/, ""));
+  function canSend(request) {
+    const given = request.headers["x-control-key"];
+    if (given === undefined) return false;
+    return sameKey(given, controlKey) || (localControl && isHere(request));
+  }
 
   function refusal(request, url) {
     const sending = request.method === "POST" && POSTS.includes(url.pathname);
