@@ -358,6 +358,36 @@ test("tokens are never sent over plain http to another computer", () => {
   );
 });
 
+test("told there are too many requests, it waits before asking again", async () => {
+  const api = createApi({ apiUrl: robot.url, getToken: async () => null, pauseMs: 250 });
+  robot.failing.set("/state", [429, "Too many requests from this client. Try again."]);
+  await assert.rejects(api.json("/v1/robots/robot-1/state"), { status: 429, message: /limiting requests/ });
+  const sent = robot.requests.length;
+  await assert.rejects(api.json("/v1/robots/robot-1"), { status: 429 });
+  assert.equal(robot.requests.length, sent, "nothing is sent during the wait");
+  robot.failing.clear();
+  await sleep(300);
+  assert.equal((await api.json("/v1/robots/robot-1")).id, "robot-1");
+  // A robot list that is refused for the same reason is waited out at startup.
+  robot.failing.set("/v1/robots", [429, "Too many requests from this client. Try again."]);
+  const retries = [];
+  const found = waitForRobot(api, undefined, { onRetry: (error) => retries.push(error.status), retryMs: 20 });
+  await sleep(60);
+  robot.failing.clear();
+  assert.equal((await found).id, "robot-1");
+  assert.ok(retries.every((status) => status === 429) && retries.length > 0);
+});
+
+test("only two requests are on their way to the robot at once", async () => {
+  const api = createApi({ apiUrl: robot.url, getToken: async () => null });
+  robot.stateDelayMs = 30;
+  const answers = await Promise.all(
+    Array.from({ length: 7 }, () => api.json("/v1/robots/robot-1/state")),
+  );
+  assert.equal(answers.length, 7);
+  assert.equal(robot.mostStatesInFlight, 2);
+});
+
 test("the phone can join, leave and rejoin while the wrist stays available", async () => {
   await startApp();
   const viewer = await watch();

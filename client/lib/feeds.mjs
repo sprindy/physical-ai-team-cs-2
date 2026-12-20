@@ -9,11 +9,11 @@ import {
   projectSession,
 } from "./project.mjs";
 
-// How often viewers get new readings and pictures. The page's wording and its
-// timeouts for old data assume about a second.
-const REFRESH_MS = 1_000;
-const STATUS_REFRESH_MS = 5_000;
-const ERROR_AFTER_MS = 2_500;
+// How often viewers get new readings and pictures. RUA limits how much one
+// network may ask, so this is slower than the arm could report. The page is
+// told the pace and works out from it what counts as old.
+export const REFRESH_MS = 2_000;
+const STATUS_EVERY = 5; // The slower facts are read once in this many readings.
 const FRAME_RETRY_MS = 2_000;
 const FRAME_LINGER_MS = 3_000;
 const FRAME_WAIT_MS = 5_000;
@@ -48,10 +48,11 @@ export function createRobotFeed({
   api,
   robot,
   refreshMs = REFRESH_MS,
-  statusRefreshMs = STATUS_REFRESH_MS,
-  errorAfterMs = ERROR_AFTER_MS,
+  statusRefreshMs = STATUS_EVERY * refreshMs,
+  errorAfterMs = 2.5 * refreshMs,
 }) {
   const root = `/v1/robots/${encodeURIComponent(robot.id)}`;
+  const freshForMs = Math.max(2_500, 3 * refreshMs);
   const listeners = new Set();
   const samples = new Map(); // arm -> { stamp, at }: when its feedback last changed
   const ranges = new Map(); // arm -> joint ranges
@@ -91,6 +92,7 @@ export function createRobotFeed({
     for (const arm of telemetry.arms) {
       const sample = samples.get(arm.id);
       arm.sampleAgeMs = sample?.stamp ? Math.round(now - sample.at) : null;
+      arm.freshForMs = freshForMs;
     }
     publish("telemetry", telemetry);
   }
@@ -138,6 +140,8 @@ export function createRobotFeed({
       recording,
       job,
       ranges: Object.fromEntries(ranges),
+      refreshMs,
+      statusRefreshMs,
     };
     publish("status", status);
   }
@@ -151,6 +155,8 @@ export function createRobotFeed({
     root,
     hasCamera: (name) =>
       (record.cameras ?? []).some((camera) => camera.name === name),
+    /** The cameras as last listed, without asking RUA again. */
+    cameras: () => record.cameras ?? [],
     /** Calls `listener(event, data)` until the returned function is called. */
     subscribe(listener) {
       listeners.add(listener);

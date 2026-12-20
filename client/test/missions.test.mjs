@@ -42,23 +42,43 @@ const withWorld = (world) => async () => ({ ...(await loadToolkit()), simulate: 
 
 /** Answers like ../controller's HTTP API, moving a simulated arm. */
 async function startController(world, { key = "the-control-key-0", mode = "live" } = {}) {
-  const controller = { key, moves: 0, stops: 0, state: "ready", requests: new Map() };
+  const controller = { key, operatorKey: "the-operator-key-0", moves: 0, stops: 0, state: "ready", requests: new Map() };
   const server = createServer(async (request, response) => {
     const send = (status, value) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
     const { pathname } = new URL(request.url, "http://controller");
     const id = /^\/v1\/requests\/(.+)$/.exec(pathname)?.[1];
     if (pathname === "/v1/state")
-      return send(200, { mode, robot: "robot-1", ...(await world.arm.state()), state: controller.state });
+      return send(200, {
+        mode,
+        robot: "robot-1",
+        ...(await world.arm.state()),
+        state: controller.state,
+        pause: controller.state === "paused" ? { id: "pause-1", reason: "Stopped by operator." } : null,
+      });
     if (pathname === "/v1/stop") {
       controller.stops++;
       return send(200, { mode, message: "Stop confirmed." });
     }
     if (id) return send(200, controller.requests.get(id));
-    if (request.headers["x-control-key"] !== key)
-      return send(403, { error: { code: "forbidden", message: "This needs a valid x-control-key header." } });
     let body = "";
     for await (const chunk of request) body += chunk;
+    const power = /^\/v1\/(enable|resume|park)$/.exec(pathname)?.[1];
+    if (power) {
+      if (request.headers["x-operator-key"] !== controller.operatorKey)
+        return send(403, { error: { code: "forbidden", message: "This needs a valid x-operator-key header." } });
+      const asked = JSON.parse(body);
+      const entry = { id: asked.id, kind: power, state: "done", result: `${power} done` };
+      if (power === "enable" && controller.state !== "off")
+        Object.assign(entry, { state: "failed", error: { code: "refused", message: "The motors are already on." } });
+      else if (power === "resume" && asked.pause !== "pause-1")
+        Object.assign(entry, { state: "failed", error: { code: "conflict", message: "The arm is not paused." } });
+      else controller.state = power === "park" ? "off" : "ready";
+      controller.requests.set(asked.id, entry);
+      return send(202, { mode, ...entry });
+    }
+    if (request.headers["x-control-key"] !== key)
+      return send(403, { error: { code: "forbidden", message: "This needs a valid x-control-key header." } });
     const wanted = JSON.parse(body);
     if (!Array.isArray(wanted.steps))
       return send(400, { error: { code: "invalid", message: "Give either steps or a phrase." } });
@@ -81,6 +101,7 @@ function liveMissions(world, controller, options = {}) {
   return createMissions({
     api: {},
     robot: { id: "robot-1" },
+    listCameras: () => ["wrist", "overhead"].map((name) => ({ name, available: true })),
     controllerUrl: controller.url,
     controllerKey: controller.key,
     inspectEveryMs: 0,
@@ -265,17 +286,14 @@ test("a practice controller, a paused arm or a closed claw holds a live mission 
   world.drop();
   assert.match((await missions.list()).live.checks.find(({ id }) => id === "claw").detail, /Not open/);
 
-  world.cameras.overhead = async () => null;
-  const blind = liveMissions(world, controller, {
-    toolkit: async () => ({
-      ...(await loadToolkit()),
-      readSetup: async () => world.setup,
-      openCameras: async () => ({ names: { wrist: "wrist", overhead: null }, ...world.cameras }),
-    }),
-  });
+  // The phone gone, or two arm cameras with nothing to choose between them.
+  const camera = (name, available = true) => ({ name, available });
+  const blind = liveMissions(world, controller, { listCameras: () => [camera("wrist"), camera("overhead", false)] });
   const { live: single } = await blind.list();
   assert.deepEqual([single.ok, single.batch], [false, false]);
   assert.equal(single.checks.find(({ id }) => id === "overhead").needs, "batch");
+  const twins = liveMissions(world, controller, { listCameras: () => [camera("left_wrist"), camera("right_wrist")] });
+  assert.match((await twins.list()).live.checks.find(({ id }) => id === "wrist").detail, /Several arm cameras/);
 });
 
 test("a live mission asks before moving and before each drop, then verifies the count", async () => {
@@ -338,6 +356,45 @@ test("a pasted control key is checked before it is used, without moving anything
   const alone = rehearsal();
   await alone.setKey("a-key-nobody-can-check");
   assert.equal((await alone.list()).live.checks.find(({ id }) => id === "key").ok, true);
+});
+
+test("the page switches the motors only on an arm the dashboard opened itself", async () => {
+  const world = batchScene(false);
+  const controller = await startController(world);
+  const arm = async (missions) => (await missions.list()).live.checks.find(({ id }) => id === "arm").detail;
+
+  // A controller someone else started keeps its power in its own terminal.
+  const theirs = liveMissions(world, controller);
+  controller.state = "off";
+  assert.match(await arm(theirs), /Type enable in the controller's terminal/);
+  assert.deepEqual((await theirs.list()).power, { can: false, state: "off" });
+  await assert.rejects(theirs.power("enable"), { status: 409, message: /controller's terminal/ });
+  assert.equal(controller.state, "off");
+
+  const ours = liveMissions(world, controller, { operatorKey: controller.operatorKey });
+  assert.match(await arm(ours), /Turn them on below/);
+  assert.deepEqual((await ours.list()).power, { can: true, state: "off" });
+  assert.deepEqual(await ours.power("enable"), { message: "enable done" });
+  assert.equal((await ours.list()).power.state, "ready");
+  await assert.rejects(ours.power("enable"), { status: 409, message: "The motors are already on." });
+  await assert.rejects(ours.power("resume"), { status: 409, message: "The arm isn't paused." });
+  controller.state = "paused";
+  assert.match(await arm(ours), /resume below/);
+  await ours.power("resume");
+  assert.equal(controller.state, "ready");
+  await ours.power("park");
+  assert.equal(controller.state, "off");
+  await assert.rejects(ours.power("explode"), { status: 400 });
+  assert.equal(controller.moves, 0);
+
+  // Not while a mission runs: it has the arm.
+  controller.state = "ready";
+  const { until } = follow(ours);
+  ours.start({ mission: "box-in", mode: "live" });
+  await until(({ prompt }) => prompt);
+  await assert.rejects(ours.power("park"), { status: 409, message: /Stop the mission/ });
+  await ours.stop();
+  await until(over);
 });
 
 const controllerSource = new URL("../../controller/", import.meta.url);
@@ -429,6 +486,8 @@ test("anyone can watch a mission, and only the control link can run one", async 
   assert.equal((await started.json()).name, "box-in");
   assert.equal((await post("/api/mission", { action: "fly" })).status, 400);
   assert.equal((await post("/api/mission", { action: "key", key: "short" })).status, 400);
+  assert.equal((await post("/api/mission", { action: "park" })).status, 409);
+  assert.equal((await post("/api/mission", { action: "enable" }, "guess")).status, 403);
   assert.equal((await post("/api/mission", { action: "answer", prompt: "x", yes: true })).status, 409);
   await follow(missions).until(over);
 

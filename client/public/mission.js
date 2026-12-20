@@ -17,6 +17,12 @@ const SEND_TIMEOUT_MS = 6_000;
 const STOP_ATTEMPTS = 6;
 const CUTOFF = "Use the power cutoff if the arm is still moving.";
 const ENDINGS = { done: "complete", failed: "ended early", stopped: "stopped" };
+// What switching the motors does, by what the arm is doing now.
+const POWER_NOTES = {
+  off: "The arm will hold where it is. Only with the area clear and someone at the power cutoff.",
+  paused: "Resume carries on from where the arm stopped. Parking opens the claw and returns home.",
+  ready: "Parking opens the claw, returns home and turns the motors off. Only with empty jaws and a clear way home.",
+};
 
 export function createMissionPanel(container, { onChange = () => {} } = {}) {
   let control = null; // The last answer from GET /api/mission.
@@ -24,6 +30,7 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   let heardAt = performance.now(); // When `mission` arrived, to keep its clocks going.
   let askDrop = true;
   let sending = false;
+  let powerSaid = ""; // The controller's last answer about the motors.
   let timer = null;
   let ticker = null;
 
@@ -94,7 +101,11 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
     "aria-label": "Control key from the controller's terminal",
   });
   const keyForm = el("form", { class: "key-form" }, keyField, el("button", {}, "Use this key"));
-  const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, keyForm);
+  const powerButton = el("button", { type: "button" });
+  const parkButton = el("button", { type: "button", class: "quiet" }, "Park and turn the motors off");
+  const powerNote = el("p", { class: "hint" });
+  const power = el("div", { class: "power" }, el("div", { class: "row" }, powerButton, parkButton), powerNote);
+  const checklist = el("div", { class: "checklist", role: "status" }, checksTitle, checks, power, keyForm);
   const launcher = el(
     "div",
     { class: "launcher" },
@@ -162,6 +173,32 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
   dropBox.addEventListener("change", () => {
     askDrop = dropBox.checked;
   });
+  // Turning the motors on or parking can take a minute, so this waits longer.
+  async function switchMotors(action) {
+    if (sending) return;
+    sending = true;
+    powerSaid = "";
+    setText(problem, "");
+    render();
+    let failed = "";
+    try {
+      const response = await fetch(api("mission"), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-control-key": controlKey },
+        body: JSON.stringify({ action }),
+        signal: AbortSignal.timeout(150_000),
+      });
+      if (response.ok) powerSaid = (await response.json()).message;
+      else failed = await response.text();
+    } catch {
+      failed = "No answer from the dashboard. Look at the arm before trying again.";
+    }
+    sending = false;
+    setText(problem, failed);
+    await look();
+  }
+  powerButton.addEventListener("click", () => void switchMotors(powerButton.dataset.action));
+  parkButton.addEventListener("click", () => void switchMotors("park"));
   keyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!keyField.value.trim()) return;
@@ -302,6 +339,14 @@ export function createMissionPanel(container, { onChange = () => {} } = {}) {
           : "The arm is ready",
     );
     showChecks(listed, ({ id }) => id);
+    const motors = control?.power?.state;
+    power.hidden = !canSend() || !control?.power?.can || !Object.hasOwn(POWER_NOTES, motors ?? "");
+    powerButton.hidden = motors === "ready";
+    powerButton.dataset.action = motors === "paused" ? "resume" : "enable";
+    setText(powerButton, motors === "paused" ? "Resume" : "Turn the motors on");
+    parkButton.hidden = motors === "off";
+    powerButton.disabled = parkButton.disabled = sending;
+    setText(powerNote, sending ? "Waiting for the arm." : powerSaid || POWER_NOTES[motors] || "");
     const wrongKey = mission.error?.code === "forbidden";
     keyForm.hidden = !canSend() || !(wrongKey || missing.some(({ id }) => id === "key"));
     // The list already says what is missing. This is for what it can't know.

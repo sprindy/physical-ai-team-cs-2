@@ -12,6 +12,10 @@ const RUA_RELEASE = "0.3.0"; // The release whose HTTP contract this client foll
 const TOKEN_PATTERN = /^[A-Za-z0-9._~+/-]+=*$/;
 const REFRESH_EARLY_MS = 60_000;
 const REREAD_AFTER_MS = 5_000;
+const PAUSE_MS = 5_000; // RUA counts each network's requests over about this long.
+const LONGEST_PAUSE_MS = 60_000;
+const LIMITED =
+  "RUA is limiting requests from this network. The dashboard is waiting before it asks again.";
 
 export class UpstreamError extends Error {
   constructor(status, message) {
@@ -120,8 +124,30 @@ async function explain(response) {
   return `RUA answered with HTTP ${response.status}.`;
 }
 
-export function createApi({ apiUrl, getToken }) {
+/**
+ * RUA allows each network only so many requests at once and in a few seconds,
+ * and a station on a small computer answers slowly. So at most `parallel`
+ * requests are on their way at a time, and after a refusal for too many,
+ * nothing is sent for a while, longer each time it happens again.
+ */
+export function createApi({ apiUrl, getToken, parallel = 2, pauseMs: firstPauseMs = PAUSE_MS }) {
   const { origin } = new URL(apiUrl);
+  const waiting = [];
+  let onTheWay = 0;
+  let pauseMs = 0;
+  let pausedUntil = 0;
+
+  async function takeTurn() {
+    if (onTheWay < parallel) onTheWay++;
+    else await new Promise((resolve) => waiting.push(resolve));
+  }
+  function endTurn() {
+    if (waiting.length) waiting.shift()();
+    else onTheWay--;
+  }
+  const checkPause = () => {
+    if (performance.now() < pausedUntil) throw new UpstreamError(429, LIMITED);
+  };
 
   async function send(path, timeoutMs, token) {
     const headers = { "x-rua-client-version": RUA_RELEASE };
@@ -142,16 +168,37 @@ export function createApi({ apiUrl, getToken }) {
     }
   }
 
-  async function get(path, { timeoutMs = 4_000 } = {}) {
-    const token = await getToken();
-    let response = await send(path, timeoutMs, token);
-    if (response.status === 401 && token) {
-      await response.body?.cancel();
-      response = await send(path, timeoutMs, await getToken(token));
+  async function get(path, { timeoutMs = 8_000 } = {}) {
+    checkPause();
+    await takeTurn();
+    try {
+      checkPause(); // It may have started while this waited for its turn.
+      const token = await getToken();
+      let response = await send(path, timeoutMs, token);
+      if (response.status === 401 && token) {
+        await response.body?.cancel();
+        response = await send(path, timeoutMs, await getToken(token));
+      }
+      if (response.status === 429) {
+        await response.body?.cancel();
+        pauseMs = Math.min(LONGEST_PAUSE_MS, Math.max(firstPauseMs, pauseMs * 2));
+        pausedUntil = performance.now() + pauseMs;
+        throw new UpstreamError(429, LIMITED);
+      }
+      if (!response.ok)
+        throw new UpstreamError(response.status, await explain(response));
+      pauseMs = 0;
+      // The answer counts as on its way until all of it is here.
+      return new Response(await response.arrayBuffer(), {
+        status: response.status,
+        headers: response.headers,
+      });
+    } catch (error) {
+      if (error instanceof UpstreamError) throw error;
+      throw new UpstreamError(0, "RUA's answer was cut off.");
+    } finally {
+      endTurn();
     }
-    if (!response.ok)
-      throw new UpstreamError(response.status, await explain(response));
-    return response;
   }
 
   async function json(path) {
@@ -193,7 +240,7 @@ export async function waitForRobot(api, wanted, { onRetry, retryMs = 2_000 }) {
     } catch (error) {
       const temporary =
         error instanceof UpstreamError &&
-        (error.status === 0 || error.status >= 500);
+        (error.status === 0 || error.status === 429 || error.status >= 500);
       if (!temporary) throw error;
       onRetry(error);
       await sleep(retryMs);

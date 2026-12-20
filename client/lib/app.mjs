@@ -156,9 +156,11 @@ export function createApp({
       if (wanted.action === "answer") return sendJson(response, 200, missions.answer(wanted));
       if (wanted.action === "dismiss") return sendJson(response, 200, missions.dismiss());
       if (wanted.action === "key") return sendJson(response, 200, await missions.setKey(wanted.key));
+      if (["enable", "resume", "park"].includes(wanted.action))
+        return sendJson(response, 200, await missions.power(wanted.action));
       if (wanted.action === "stop")
         return sendJson(response, 200, await missions.stop("Stopped from the dashboard."));
-      sendText(response, 400, "Set action to start, answer, stop, dismiss or key.");
+      sendText(response, 400, "Set action to start, answer, stop, dismiss, key, enable, resume or park.");
     } catch (error) {
       if (!(error instanceof MissionError)) throw error;
       sendText(response, error.status, error.message);

@@ -7,11 +7,12 @@ export const humanize = (name) => {
 
 const STALE_AFTER_MS = 2_500;
 
+// The dashboard says how long its readings stay fresh, as it knows how often it asks.
 export function isStale(arm) {
   return (
     arm.mode === "disconnected" || // RUA keeps re-sending the last reading.
     arm.sampleAgeMs === null ||
-    arm.sampleAgeMs > STALE_AFTER_MS
+    arm.sampleAgeMs > (arm.freshForMs ?? STALE_AFTER_MS)
   );
 }
 

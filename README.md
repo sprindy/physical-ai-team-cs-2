@@ -109,14 +109,14 @@ each step and the result on one page.
 ```sh
 npm --prefix tasks ci
 npm --prefix controller ci
-export CONTROLLER_KEY="choose-a-long-key"
-cd controller && npm run live        # terminal 1, then type: enable
-cd client && npm start               # terminal 2, same CONTROLLER_KEY
+cd client && npm start
 ```
 
-Open the Control link it prints. [Teach the station](tasks/README.md#teach-the-robot-once)
-once, keep someone at the power cutoff and follow the checklist on the page. It
-lists what the arm still needs before a mission can start.
+The dashboard opens the arm itself with your saved RUA login, so there is no
+second terminal and no key. Open the Control link it prints.
+[Teach the station](tasks/README.md#teach-the-robot-once) once, keep someone at
+the power cutoff and follow the checklist on the page. It lists what the arm
+still needs before a mission can start, and turns the motors on and off.
 
 | Part | What it does |
 | --- | --- |

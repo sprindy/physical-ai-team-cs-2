@@ -8,7 +8,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const SIM_STEP_MS = 300; // A simulated move takes this long, so people can follow it.
 const PROMPT_MS = 120_000;
-const INSPECT_EVERY_MS = 3_000;
+const INSPECT_EVERY_MS = 5_000;
+// RUA limits how often a network may ask. A mission waits a second between
+// looks for a fresh picture, and longer for one to come.
+const CAMERA_TIMING = { pollMs: 1_000, giveUpMs: 20_000 };
 const STILL_FRAME_MS = 1_000;
 const KEEP_LOG = 80;
 const KEEP_HISTORY = 6;
@@ -69,6 +72,7 @@ export async function loadToolkit() {
     readSetup: setup.readSetup,
     checkSetup: setup.checkSetup,
     openCameras: vision.openCameras,
+    pickCameras: vision.pickCameras,
     encode: vision.encode,
   };
 }
@@ -124,12 +128,18 @@ function summarize(result, mission) {
  * Without them only a rehearsal on the simulated table runs, which the tests and
  * the API use. `controllerKey` is the control key of ../controller, which can
  * move and stop the arm but not power it. It can also be given later, with setKey.
+ * `listCameras` returns the cameras the dashboard already knows of, so that
+ * checking what a mission needs costs RUA nothing. With `operatorKey`, which the
+ * dashboard has only for an arm it opened itself, the page can also turn the
+ * motors on and park the arm.
  */
 export function createMissions({
   api = null,
   robot = null,
+  listCameras = () => [],
   controllerUrl = "http://127.0.0.1:8796",
   controllerKey = "",
+  operatorKey = "",
   setupFile,
   toolkit = loadToolkit,
   simStepMs = SIM_STEP_MS,
@@ -243,6 +253,13 @@ export function createMissions({
           `The controller drives ${state.robot}, but this dashboard watches ${robot.id}.`,
         );
       const ready = state.state === "ready";
+      // The page has the buttons only for an arm the dashboard opened itself.
+      const [turnOn, carryOn] = operatorKey
+        ? ["Turn them on below, with the area clear and someone at the power cutoff.", "resume below."]
+        : [
+            "Type enable in the controller's terminal while someone supervises the arm.",
+            "type resume in the controller's terminal.",
+          ];
       add(
         "arm",
         "Arm",
@@ -250,9 +267,9 @@ export function createMissions({
         ready
           ? "Motors on and idle."
           : state.state === "off"
-            ? "Motors off. Type enable in the controller's terminal while someone supervises the arm."
+            ? `Motors off. ${turnOn}`
             : state.state === "paused"
-              ? `Paused. ${state.reason ?? ""} Check the arm, then type resume in the controller's terminal.`.replace(/\s+/g, " ")
+              ? `Paused. ${state.reason ?? ""} Check the arm, then ${carryOn}`.replace(/\s+/g, " ")
               : "Busy with another move.",
       );
       if (ready) {
@@ -290,19 +307,18 @@ export function createMissions({
       );
     }
 
-    let cameras = null;
     const robotId = state?.robot ?? robot?.id;
     if (!api || !robotId)
       add("wrist", "Arm camera", false, "This dashboard isn't connected to a robot's cameras.");
     else
       try {
-        cameras = await kit.openCameras({ robot: robotId, api });
-        add("wrist", "Arm camera", true, `${cameras.names.wrist} is live.`);
+        const names = kit.pickCameras(listCameras());
+        add("wrist", "Arm camera", true, `${names.wrist} is live.`);
         add(
           "overhead",
           "Overhead phone",
-          cameras.names.overhead,
-          cameras.names.overhead
+          names.overhead,
+          names.overhead
             ? "Streaming."
             : "No camera named overhead is streaming. The all-box commands need it to count boxes.",
           "batch",
@@ -312,16 +328,17 @@ export function createMissions({
       }
 
     const arm = live && key ? kit.connectArm({ url: controllerUrl, key, mode: "live" }) : null;
-    return { checks, arm, cameras, setup };
+    return { checks, arm, setup, robotId, readiness: live ? state.state : null };
   }
 
   const blocks = (check, mission) =>
     !check.ok && (check.needs === "all" || (check.needs === "batch" && mission.batch));
 
   async function openLive(kit, current) {
-    const { checks, arm, cameras, setup } = await inspect(kit);
+    const { checks, arm, setup, robotId } = await inspect(kit);
     const blocker = checks.find((check) => blocks(check, current.mission));
     if (blocker) throw failure("preflight", `${blocker.label}: ${blocker.detail}`);
+    const cameras = await kit.openCameras({ robot: robotId, api, timing: CAMERA_TIMING });
     return { arm, cameras, setup };
   }
 
@@ -450,11 +467,12 @@ export function createMissions({
 
   async function inspectNow() {
     try {
-      const { checks } = await inspect(await load());
-      return { simulation: true, checks };
+      const { checks, readiness } = await inspect(await load());
+      return { simulation: true, checks, readiness };
     } catch (error) {
       return {
         simulation: false,
+        readiness: null,
         checks: [{ id: "toolkit", label: "Task code", ok: false, detail: error.message, needs: "all" }],
       };
     }
@@ -470,11 +488,13 @@ export function createMissions({
         inspectedAt = now;
         inspected = inspectNow();
       }
-      const { simulation, checks } = await inspected;
+      const { simulation, checks, readiness } = await inspected;
       return {
         missions: MISSIONS,
         state: snapshot(),
         simulation,
+        // Whether the page may switch the motors, and what the arm is doing now.
+        power: { can: Boolean(operatorKey), state: readiness },
         live: {
           ok: !checks.some((check) => !check.ok && check.needs === "all"),
           batch: !checks.some((check) => !check.ok),
@@ -574,6 +594,43 @@ export function createMissions({
       key = text;
       inspectedAt = -Infinity;
       return snapshot();
+    },
+
+    /**
+     * Turns the motors on, carries on after a pause, or parks the arm and turns
+     * them off. Only for an arm the dashboard opened itself. The controller
+     * checks each of these as it does from its own terminal.
+     */
+    async power(action) {
+      if (!["enable", "resume", "park"].includes(action)) throw new MissionError(400, "No such action.");
+      if (!operatorKey)
+        throw new MissionError(409, "The motors of this arm are switched from the controller's terminal.");
+      if (isActive()) throw new MissionError(409, "Stop the mission first.");
+      const ask = (path, options) =>
+        askController(controllerUrl + path, { timeoutMs: 40_000, ...options }).catch(() => {
+          throw new MissionError(502, "The controller didn't answer. Look at the arm before trying again.");
+        });
+      let pause;
+      if (action === "resume") {
+        pause = (await ask("/v1/state")).json?.pause?.id;
+        if (!pause) throw new MissionError(409, "The arm isn't paused.");
+      }
+      const id = randomUUID();
+      let answer = await ask(`/v1/${action}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-operator-key": operatorKey },
+        body: JSON.stringify({ mode: "live", id, expires: Date.now() + 4_000, ...(pause && { pause }) }),
+      });
+      // Parking returns home first, which takes a while.
+      for (let waits = 0; answer.json?.state === "running" && waits < 6; waits++)
+        answer = await ask(`/v1/requests/${id}?wait=20`);
+      inspectedAt = -Infinity;
+      tell(`[power] ${action}: ${answer.json?.error?.message ?? answer.json?.result ?? answer.json?.state}`);
+      if (answer.json?.state === "running")
+        throw new MissionError(504, "Still going after two minutes. Look at the arm.");
+      if (answer.status >= 300 || answer.json?.state !== "done")
+        throw new MissionError(409, answer.json?.error?.message ?? "The controller refused.");
+      return { message: String(answer.json.result ?? "Done.") };
     },
 
     /** Ends the mission and asks the arm to stop. Safe to call at any time. */

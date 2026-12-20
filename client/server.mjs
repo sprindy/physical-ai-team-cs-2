@@ -4,8 +4,9 @@ import { networkInterfaces } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createApp } from "./lib/app.mjs";
+import { openArm } from "./lib/arm.mjs";
 import { createCommands } from "./lib/commands.mjs";
-import { createCameraHub, createRobotFeed } from "./lib/feeds.mjs";
+import { createCameraHub, createRobotFeed, REFRESH_MS } from "./lib/feeds.mjs";
 import { createMissions } from "./lib/missions.mjs";
 import { createApi, createCredentials, isLoopback, waitForRobot } from "./lib/upstream.mjs";
 
@@ -22,14 +23,20 @@ Usage: node server.mjs [options]
   --key <text>           Only let in people whose link has this key (VIEW_KEY)
   --control-key <text>   Key for the control link (CONTROL_KEY). Default: a new one each start
   --controller <folder>  Arm controller to send commands to. Default: ../controller
-  --controller-api <url> The controller's HTTP API, which missions move the arm
-                         through (CONTROLLER_API). Default: http://127.0.0.1:8796
+  --arm <role>           Which arm to open, if the robot has several
+  --controller-api <url> Use a controller that is already running, in place of
+                         opening the arm from here (CONTROLLER_API). It is
+                         started with npm run live, on http://127.0.0.1:8796
   --setup <file>         What the arm was taught. Default: ../tasks/setup.json
+  --refresh <seconds>    How often to ask RUA for readings and pictures
+                         (REFRESH_SECONDS). Default: ${REFRESH_MS / 1000}. Raise it if RUA
+                         answers that there are too many requests
   --help                 Show this help
 
 Signs in with RUA_API_TOKEN if set, otherwise with your saved rua CLI login.
-Missions also need the controller's control key. Set CONTROLLER_KEY to it, or
-paste it into the Mission tab.`;
+The dashboard opens the arm itself with that login, and the Mission tab turns
+the motors on and off. With --controller-api, missions also need that
+controller's control key: set CONTROLLER_KEY to it, or paste it into the tab.`;
 
 async function main() {
   const { values } = parseArgs({
@@ -47,23 +54,25 @@ async function main() {
         type: "string",
         default: fileURLToPath(new URL("../controller", import.meta.url)),
       },
-      "controller-api": {
-        type: "string",
-        default: process.env.CONTROLLER_API || "http://127.0.0.1:8796",
-      },
+      "controller-api": { type: "string", default: process.env.CONTROLLER_API },
+      arm: { type: "string" },
       setup: { type: "string" },
+      refresh: { type: "string", default: process.env.REFRESH_SECONDS || String(REFRESH_MS / 1000) },
       help: { type: "boolean", default: false },
     },
   });
   if (values.help) return console.log(HELP);
 
+  const refreshMs = Number(values.refresh) * 1000;
+  if (!(refreshMs >= 1_000 && refreshMs <= 60_000))
+    throw new Error("--refresh must be 1 to 60 seconds.");
   const apiUrl = values["api-url"];
   const api = createApi({ apiUrl, getToken: createCredentials({ apiUrl }) });
   const robot = await waitForRobot(api, values.robot, {
     onRetry: (error) => console.error(`${error.message} Retrying.`),
   });
-  const feed = createRobotFeed({ api, robot });
-  const cameras = createCameraHub({ api, root: feed.root });
+  const feed = createRobotFeed({ api, robot, refreshMs });
+  const cameras = createCameraHub({ api, root: feed.root, refreshMs });
   const { host, key } = values;
   // An empty key, as from an unset shell variable, would let everyone in.
   const controlKey =
@@ -71,11 +80,23 @@ async function main() {
   const localOnly = isLoopback(host);
   const commands = createCommands({ directory: values.controller });
   const controllerKey = process.env.CONTROLLER_KEY?.trim() ?? "";
+  // Unless told to use a controller that is already running, open the arm here.
+  let arm = null;
+  if (!values["controller-api"])
+    try {
+      arm = await openArm({ robot: robot.id, arm: values.arm, log: console.log });
+      console.log(`Opened the arm: ${arm.name}. Its motors are switched from the Mission tab.`);
+    } catch (error) {
+      console.error(`Couldn't open the arm from here. ${error.message}`);
+      console.error("Missions will look for a controller started with npm run live instead.");
+    }
   const missions = createMissions({
     api,
     robot,
-    controllerUrl: values["controller-api"].replace(/\/+$/, ""),
-    controllerKey,
+    listCameras: feed.cameras,
+    controllerUrl: arm?.url ?? (values["controller-api"] ?? "http://127.0.0.1:8796").replace(/\/+$/, ""),
+    controllerKey: arm?.keys.control ?? controllerKey,
+    operatorKey: arm?.keys.operator,
     setupFile: values.setup,
     log: console.log,
   });
@@ -111,17 +132,27 @@ async function main() {
       for (const name of hosts)
         console.log(`  Control, other devices: ${link(name, control)}`);
     console.log("Control links can move the arm. Give them only to people you trust.");
-    console.log(
-      controllerKey
-        ? "Missions use the control key in CONTROLLER_KEY."
-        : "Missions need the controller's control key. Paste it into the Mission tab, or set CONTROLLER_KEY.",
-    );
+    if (!arm)
+      console.log(
+        controllerKey
+          ? "Missions use the control key in CONTROLLER_KEY."
+          : "Missions need the controller's control key. Paste it into the Mission tab, or set CONTROLLER_KEY.",
+      );
     if (!key && !localOnly)
       console.log("Anyone on this network can watch, including the camera.");
   });
   // A mission left running would keep moving the arm with nobody able to follow it.
-  for (const signal of ["SIGINT", "SIGTERM"])
-    process.once(signal, () => void missions.close().finally(() => process.exit(0)));
+  // Leaving doesn't turn the motors off: that needs the arm parked first.
+  const leave = (code) => {
+    if (arm?.isPowered())
+      console.error("The motors may still be on. Start the dashboard again and park the arm, or use: rua disable");
+    void missions
+      .close()
+      .then(() => arm?.close())
+      .catch(() => {})
+      .finally(() => process.exit(code));
+  };
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => leave(0));
   // In Node.js 24, fetch sets a socket option on a connection the other side has
   // already reset, and throws outside the request. The request still fails as it
   // should, so that one error must not end the dashboard in the middle of a
@@ -130,7 +161,7 @@ async function main() {
     if (error?.syscall === "setTypeOfService")
       return console.error("A connection was reset as it opened. Carrying on.");
     console.error(error);
-    void missions.close().finally(() => process.exit(1));
+    leave(1);
   });
 }
 

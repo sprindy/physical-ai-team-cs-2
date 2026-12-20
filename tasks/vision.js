@@ -72,7 +72,8 @@ export async function freshFrame(
   }
 }
 
-function pickCameras(cameras, wristName) {
+/** The arm camera and the overhead phone among a robot's cameras, as RUA lists them. */
+export function pickCameras(cameras, wristName) {
   const live = cameras.filter(({ available }) => available).map(({ name }) => name);
   const wrists = live.filter((name) => (wristName ? name === wristName : /(^|_)wrist$/.test(name)));
   if (wrists.length !== 1)

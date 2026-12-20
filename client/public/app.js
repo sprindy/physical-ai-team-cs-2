@@ -22,10 +22,15 @@ const QUIET_AFTER_MS = 8_000;
 const FROZEN_AFTER_MS = 4_000;
 
 const $ = (id) => document.getElementById(id);
+// The dashboard asks RUA only every few seconds. A wait counts as too long
+// once it is this many of those, and never sooner than `atLeast`.
+const paced = (atLeast, times, pace = live.status?.refreshMs) =>
+  Math.max(atLeast, times * (pace ?? 0));
 const tracking = setupFusion($("scene"), $("orbit"), $("reset-scene"), $("located"), $("fusion"));
 const live = { connected: true, refused: false, telemetry: null, status: null };
 let source = null;
 let heardAt = 0;
+let watchers = 0;
 
 function createVerdict() {
   const use = el("svg:use", { href: "#idle" });
@@ -119,7 +124,7 @@ function createCamera({ name, available, simulated = false }) {
 
   const timer = setInterval(() => {
     const age = shownAt === null ? Infinity : performance.now() - shownAt;
-    const frozen = age > FROZEN_AFTER_MS;
+    const frozen = age > paced(FROZEN_AFTER_MS, 3);
     node.classList.toggle("frozen", frozen);
     setText(badge, frozen ? (shownAt === null ? "Connecting" : "Stalled") : simulated ? "Simulated" : "Live");
     if (!frozen) return;
@@ -375,7 +380,8 @@ function clearArm() {
 
 let sessionAt = -Infinity;
 function renderSession() {
-  const fresh = live.connected && performance.now() - sessionAt < 10000;
+  const fresh =
+    live.connected && performance.now() - sessionAt < paced(10_000, 3, live.status?.statusRefreshMs);
   const { names, note } = sessionDisplay(fresh ? live.status?.session : null);
   setText($("operator-names"), names);
   setText($("operator-note"), note);
@@ -396,6 +402,11 @@ function render() {
   showVerdicts(verdicts, ({ arm }) => arm ?? "");
   document.body.classList.toggle("offline", link !== null);
   if (status) setText($("name"), status.name);
+  if (watchers) {
+    const seconds = Math.round((status?.refreshMs ?? 0) / 1000);
+    const pace = seconds > 1 ? `every ${seconds} seconds` : seconds ? "every second" : "every few seconds";
+    setText($("watching"), `${watchers === 1 ? "Only you are" : `${watchers} people are`} watching. Updates ${pace}.`);
+  }
   // While the Mission tab shows a simulation, its pictures stand in for the
   // cameras, so the pad map and the boxes drawn on them follow the simulation.
   const simulated = document.body.dataset.tab === "mission" && missionPanel.isSimulated();
@@ -448,17 +459,14 @@ function connect() {
   };
   on("activity", commandPanel.setActivity);
   on("mission", missionPanel.setMission);
-  on("watching", (count) =>
-    setText(
-      $("watching"),
-      `${count === 1 ? "Only you are" : `${count} people are`} watching. Updates every second.`,
-    ),
-  );
+  on("watching", (count) => {
+    watchers = count;
+  });
 }
 
 async function checkConnection() {
   if (document.hidden || !source) return;
-  if (performance.now() - heardAt < QUIET_AFTER_MS) return;
+  if (performance.now() - heardAt < paced(QUIET_AFTER_MS, 4)) return;
   // Say so before checking why: the check can hang on a dead network. Moving
   // heardAt keeps the next check from starting while this one runs.
   live.connected = false;

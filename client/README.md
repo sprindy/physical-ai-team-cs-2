@@ -39,28 +39,27 @@ either way. It shows the cameras with the detected arena and boxes, the step
 the arm is on, the boxes moved so far and a log. It ends with what was moved,
 or with what went wrong and what to do next.
 
-Missions run on the real arm. RUA drives the robot, and the missions reach it
-through the team's [controller](../controller/README.md), as the tasks do. A
-mission needs all of this. The tab lists whatever is missing, above the buttons
-it holds back:
-
-1. The [controller](../controller/README.md#operate-robot17) running with
-   `npm run live`, with `enable` typed in its terminal by whoever supervises
-   the arm beside the power cutoff. A controller that was suspended or lost
-   its terminal keeps its port without answering, and the tab says so. End
-   that process before starting a new one.
-2. The controller's control key. It prints a new one at each start. Paste it
-   into the tab, which checks it without moving anything. Or start both with
-   the same `CONTROLLER_KEY`, at least 16 characters long, as below.
-3. The station [taught](../tasks/README.md#teach-the-robot-once), which saves `tasks/setup.json`.
-4. One live arm camera, and for the all-box missions a phone streaming as `overhead`.
-5. An open claw.
+Missions run on the real arm. RUA drives the robot. When the dashboard starts,
+it opens the arm itself with your saved RUA login, as the `rua` CLI does, by
+running the team's [controller](../controller/README.md) inside it. There is no
+second terminal and no key to copy.
 
 ```sh
-export CONTROLLER_KEY="choose-a-long-key"
-cd controller && npm run live        # terminal 1, then type: enable
-cd client && npm start               # terminal 2, same CONTROLLER_KEY
+npm --prefix tasks ci && npm --prefix controller ci    # once, from the repository root
+cd client && npm start
 ```
+
+A mission needs all of this. The tab lists whatever is missing, above the
+buttons it holds back:
+
+1. The motors on. **Turn the motors on** is on the tab. Press it only with the
+   area clear and someone at the power cutoff. The arm then holds where it is.
+   Only one client may hold the robot, so while the RUA viewer or `rua connect`
+   is connected, RUA answers `Robot already in use`. Disconnect that one first,
+   for example with `rua disconnect`.
+2. The station [taught](../tasks/README.md#teach-the-robot-once), which saves `tasks/setup.json`.
+3. One live arm camera, and for the all-box missions a phone streaming as `overhead`.
+4. An open claw.
 
 Open the Control link. The mission shows what the overhead camera counted and
 waits for **Start**. Before each box is put down it waits again, because the
@@ -68,12 +67,29 @@ carried box hides the spot from the arm camera. Untick **Ask me before each
 box is put down** to let it run through. A question nobody answers within two
 minutes counts as a no.
 
+**Park and turn the motors off** opens the claw and returns home first, so use
+it only with empty jaws and a clear way home. Closing the dashboard doesn't
+turn the motors off. It says so if they may still be on.
+
+To use a controller that already runs in its own terminal, start the dashboard
+with `--controller-api http://127.0.0.1:8796`. The motors are then switched in
+that terminal, and the tab asks for that controller's control key. Paste it, or
+start both with the same `CONTROLLER_KEY`. A controller that was suspended or
+lost its terminal keeps its port and socket without answering. End that
+process, or the Commands tab can't reach the arm.
+
 **Stop the arm** ends the mission and tells the controller to stop. So does
 Stop on the Commands tab, and closing the dashboard. Other commands are refused
 while a mission runs. A mission never retries a move and can't turn the motors
 on or off. After a stop the arm is paused until someone types `resume` in the
 controller's terminal. If the mission ends while the claw may hold a box, it
 says so and leaves the claw closed.
+
+RUA limits how much one network may ask, and a station on a small computer
+answers slowly. The dashboard asks for readings and pictures every two
+seconds, sends at most two requests at a time and waits when RUA answers that
+there are too many. If it still does, start it with a slower pace, such as
+`--refresh 4`.
 
 The page offers the real arm only. `npm test` checks the missions on the
 simulated table of [cmds/](../cmds/README.md), and the API below can start one
@@ -97,9 +113,9 @@ White rings show paired cartons. The map reports when only one view is usable.
 See [Object detection](../object-detection/README.md) for the pad tracker,
 its independent tests and the camera setup.
 
-Each view requests a JPEG about once a second. Live means the dashboard has
+Each view requests a JPEG about every two seconds. Live means the dashboard has
 received a recent frame. The two views are not synchronized. A stalled feed
-dims after four seconds. If a camera disappears from RUA its panel is removed
+dims after three missed pictures. If a camera disappears from RUA its panel is removed
 until it returns. Two upstream requests can run concurrently, shared by all
 viewers. Opening the Watch link does not start a robot control session.
 
@@ -165,7 +181,8 @@ the end, its `result` or `error`.
 | Action | Fields | Effect |
 | --- | --- | --- |
 | `start` | `mission`, `mode` (`live`, or `simulation` to rehearse), optional `askDrop`, `minutes` and `id` | Starts one. Refused with `409` while another runs |
-| `key` | `key` | Gives the controller's control key, checked without moving anything |
+| `key` | `key` | Gives the control key of a controller started separately, checked without moving anything |
+| `enable`, `resume`, `park` | | Switches the motors of an arm the dashboard opened itself |
 | `answer` | `prompt` (its `id`), `yes` | Answers the open question |
 | `stop` | | Ends the mission and asks the arm to stop |
 | `dismiss` | | Clears a finished mission from everyone's page |
@@ -186,7 +203,7 @@ set `--key`.
 
 ## How it scales
 
-Readings and pictures update once a second. The server fetches each of them once
+Readings and pictures update every two seconds, or as `--refresh` says. The server fetches each of them once
 and passes the result to every viewer, so more viewers don't add load on the
 robot. It stops fetching when nobody is watching.
 
@@ -198,6 +215,7 @@ robot. It stops fetching when nobody is watching.
 | `lib/feeds.mjs` | Shared polling and refresh rates |
 | `lib/project.mjs` | Which fields viewers get, and their units |
 | `lib/commands.mjs` | The link to the arm controller |
+| `lib/arm.mjs` | Opens the arm from the dashboard, by running the controller inside it |
 | `lib/missions.mjs` | The mission loop: starts a box command, follows it, asks, stops and reports |
 | `lib/app.mjs` | Web server, API and access |
 | `public/` | The page. `mission.js` is the Mission tab. `view.js` holds the wording and geometry |
