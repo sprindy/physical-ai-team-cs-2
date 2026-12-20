@@ -1,6 +1,12 @@
-// Small helpers shared by both tabs.
+// Small helpers shared by the tabs.
 const keys = new URLSearchParams(location.hash.slice(1));
 export const controlKey = keys.get("control") ?? "";
+
+// crypto.randomUUID isn't available on plain http pages.
+export const createId = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 
 export function el(tag, attributes = {}, ...children) {
   const node = tag.startsWith("svg:")

@@ -6,9 +6,15 @@ import {
   describeArm,
   describeControl,
   describeJob,
+  describeLaunch,
   describeLink,
+  describeMission,
+  describePrompt,
   drawOnMat,
+  formatDuration,
   formatNumber,
+  missionAdvice,
+  missionProgress,
   phraseFor,
   placeInRange,
 } from "../public/view.js";
@@ -127,6 +133,76 @@ test("a command is sent with its value and unit, or on its own", () => {
   const lift = { name: "lift", input: { min: 5, max: 30, default: 30, unit: "mm" } };
   assert.equal(phraseFor(lift, "20"), "lift 20 mm");
   assert.equal(phraseFor({ name: "open", input: null }, ""), "open");
+});
+
+test("a mission's headline follows it from the first look to the end", () => {
+  const mission = { name: "boxes-in", batch: true, mode: "live", to: "in" };
+  const title = (fields) => describeMission({ ...mission, ...fields }).title;
+  assert.equal(describeMission({ state: "idle" }).title, "Ready for a mission");
+  assert.equal(title({ state: "running", stage: "observe", progress: null }), "Counting the boxes");
+  const progress = { moved: 1, left: 1, total: 2, counts: { in: 1, out: 1 } };
+  assert.equal(title({ state: "running", stage: "pick", progress }), "Picking up box 2 of 2");
+  assert.match(describeMission({ ...mission, state: "running", stage: "pick", progress }).detail, /real arm/);
+  assert.match(describeMission({ ...mission, mode: "simulation", state: "running", stage: "pick", progress }).detail, /Simulation/);
+  assert.equal(
+    title({ state: "running", stage: "carry", batch: false, progress: { moved: 0, left: 1 } }),
+    "Carrying the box",
+  );
+  assert.equal(describeMission({ ...mission, state: "waiting", prompt: { kind: "drop" } }).level, "warn");
+
+  const done = (result) => describeMission({ ...mission, state: "done", result: { to: "in", ...result } });
+  assert.equal(done({ moved: 2, total: 2 }).level, "good");
+  assert.match(done({ moved: 2, total: 2 }).detail, /Moved 2 boxes.*All 2 are on the arena/);
+  assert.match(done({ moved: 0, total: 1 }).detail, /Nothing to move. All 1 box were already/);
+  const error = { code: "missed", message: "The claw closed without a box in it.", holding: false };
+  assert.deepEqual(
+    [describeMission({ ...mission, state: "failed", error }).level, describeMission({ ...mission, state: "stopped", error }).level],
+    ["bad", "warn"],
+  );
+  assert.deepEqual(missionProgress({ progress }), { moved: 1, goal: 2, share: 0.5 });
+  assert.equal(missionProgress({ progress: null }), null);
+  assert.deepEqual([formatDuration(0), formatDuration(61_400), formatDuration(-5)], ["0:00", "1:01", "0:00"]);
+});
+
+test("a mission that ended early says what to do next, and whether a box is held", () => {
+  const ended = (code, more = {}) =>
+    missionAdvice({ state: "failed", mode: "live", error: { code, holding: false }, stop: null, ...more });
+  assert.match(ended("missed"), /open the claw from the Commands tab/);
+  assert.match(ended("forbidden"), /CONTROLLER_KEY/);
+  assert.match(ended("uncertain"), /power cutoff/);
+  assert.match(ended("paused"), /controller's terminal/);
+  assert.match(ended("something new"), /Check the arm and the table/);
+  assert.match(ended("declined", { error: { code: "declined", holding: true } }), /Support the box/);
+  assert.match(ended("stopped", { state: "stopped" }), /resume/);
+  assert.match(ended("stopped", { state: "stopped", stop: "unconfirmed" }), /power cutoff/);
+  assert.match(ended("missed", { mode: "simulation" }), /^Simulation only/);
+  assert.match(missionAdvice({ state: "done", mode: "live", error: null }), /park/);
+  assert.equal(missionAdvice({ state: "done", mode: "simulation", error: null }), "");
+});
+
+test("a question says what is being agreed to", () => {
+  const start = describePrompt({ kind: "start", stops: 9, counts: { in: 1, out: 2 } }, { mode: "live" });
+  assert.match(start.text, /counts 1 on the arena and 2 outside.*up to 9 places.*power cutoff/);
+  assert.equal(start.yes, "Start");
+  assert.match(describePrompt({ kind: "start", stops: 9, counts: null }, { mode: "live" }).text, /one box/);
+  const drop = describePrompt({ kind: "drop", zone: "out" }, { mode: "live" });
+  assert.match(drop.text, /fully outside the arena.*hides it/);
+  assert.deepEqual([drop.yes, drop.no], ["Release", "Keep it closed"]);
+});
+
+test("a mission can start only with the control link and everything it needs", () => {
+  const check = (ok, needs = "all") => ({ id: "x", label: "Overhead phone", ok, detail: "Not streaming.", needs });
+  const control = (checks, more = {}) => ({ canSend: true, simulation: true, live: { checks }, ...more });
+  const single = { batch: false };
+  const batch = { batch: true };
+  assert.match(describeLaunch(null, single, "simulation"), /Looking/);
+  assert.match(describeLaunch(control([], { canSend: false }), single, "simulation"), /control link/);
+  assert.equal(describeLaunch(control([check(false)]), batch, "simulation"), "", "a simulation needs no robot");
+  assert.equal(describeLaunch(control([check(false)]), single, "live"), "Overhead phone: Not streaming.");
+  assert.equal(describeLaunch(control([check(false, "batch")]), single, "live"), "");
+  assert.match(describeLaunch(control([check(false, "batch")]), batch, "live"), /Not streaming/);
+  assert.equal(describeLaunch(control([check(true)]), batch, "live"), "");
+  assert.equal(describeLaunch(control([check(false)], { simulation: false }), single, "simulation"), "Not streaming.");
 });
 
 test("overhead and wrist lead the camera grid regardless of connection order", () => {

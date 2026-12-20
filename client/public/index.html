@@ -15,6 +15,7 @@
       <symbol id="warn" viewBox="0 0 24 24"><path class="shape" d="M12 2 23 21H1Z" /><path d="M12 9v5m0 3.2v.1" /></symbol>
       <symbol id="bad" viewBox="0 0 24 24"><path class="shape" d="M7.5 1h9L23 7.500v9L16.500 23h-9L1 16.500v-9Z" /><path d="m8 8 8 8m0-8-8 8" /></symbol>
       <symbol id="idle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="ring" /></symbol>
+      <symbol id="busy" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="ring faint" /><path class="arc" d="M12 2a10 10 0 0 1 10 10" /></symbol>
     </svg>
     <header>
       <h1 id="name">Robot</h1>
@@ -30,7 +31,8 @@
         </aside>
       </div>
       <div id="tabs" role="tablist" aria-label="Dashboard">
-        <button id="tab-readings" type="button" role="tab" aria-controls="readings">Readings</button>
+        <button id="tab-mission" type="button" role="tab" aria-controls="mission">Mission</button>
+        <button id="tab-readings" type="button" role="tab" aria-controls="readings">Live</button>
         <button id="tab-commands" type="button" role="tab" aria-controls="commands">Commands</button>
       </div>
       <div id="layout">
@@ -42,6 +44,7 @@
               <span>Start the phone stream named <code>overhead</code>.</span>
             </div>
           </section>
+          <section id="cameras" aria-label="Wrist and other cameras"></section>
           <figure id="boxes">
             <canvas id="scene" class="screen" width="1000" height="750" aria-label="Estimated carton centers and target pad from camera fusion"></canvas>
             <figcaption><strong>Target pad · Estimated centers</strong><span id="located">Waiting</span></figcaption>
@@ -58,11 +61,11 @@
             <p id="arm-position">Waiting for feedback</p>
             <p class="arm-reference">Gripper · mm from robot base</p>
           </figure>
-          <section id="cameras" aria-label="Wrist and other cameras"></section>
-          <div id="mats"></div>
         </div>
+        <div id="mission" role="tabpanel" aria-labelledby="tab-mission"></div>
         <div id="readings" role="tabpanel" aria-labelledby="tab-readings">
           <div id="joints"></div>
+          <div id="mats"></div>
           <div id="facts"></div>
         </div>
         <div id="commands" role="tabpanel" aria-labelledby="tab-commands"></div>

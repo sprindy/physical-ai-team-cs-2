@@ -1,13 +1,17 @@
 # Robot dashboard
 
 A web page that shows whether the robot is OK, what its cameras see and its
-current parameters. A second tab sends quick commands to the arm. One computer
-runs it and anyone can open the link.
+current parameters. It has three tabs. **Mission** runs a box command from the
+first look to a checked result. **Live** shows every view and reading.
+**Commands** sends single moves to the arm. One computer runs it and anyone
+can open the link.
 
 ## Run it
 
 You need Node.js 20.3 or newer and the `rua` CLI signed in (`rua auth login`).
-There is nothing to install.
+The page itself needs nothing installed. Missions also need Node.js 24 and the
+task dependencies, installed once with `npm --prefix tasks ci` from the
+repository root.
 
 ```sh
 cd client
@@ -26,13 +30,60 @@ block traffic between devices.
 
 Run `node server.mjs --help` for options, such as picking one of several robots.
 
+## Run a mission
+
+A mission moves boxes on or off the arena and stops by itself when the count
+is right or at the first doubt. The Mission tab offers the four
+[box commands](../cmds/README.md): fill the arena, clear it, or move one box
+either way. It shows the cameras with the detected arena and boxes, the step
+the arm is on, the boxes moved so far and a log. It ends with what was moved,
+or with what went wrong and what to do next.
+
+**Simulation** needs no controller. It runs the same task code against a drawn
+table, and its pictures take the place of the cameras while the tab is open.
+Nothing reaches the arm.
+
+**Real arm** needs all of this, and the tab lists whatever is missing:
+
+1. The [controller](../controller/README.md#operate-robot17) running with
+   `npm run live`, with `enable` typed in its terminal by whoever supervises
+   the arm beside the power cutoff.
+2. `CONTROLLER_KEY` set to the same value for the controller and for this
+   dashboard, at least 16 characters long.
+3. The station [taught](../tasks/README.md#teach-the-robot-once), which saves `tasks/setup.json`.
+4. One live arm camera, and for the all-box missions a phone streaming as `overhead`.
+
+```sh
+export CONTROLLER_KEY="choose-a-long-key"
+cd controller && npm run live        # terminal 1, then type: enable
+cd client && npm start               # terminal 2, same CONTROLLER_KEY
+```
+
+Open the Control link and choose **Real arm**. The mission shows what the
+overhead camera counted and waits for **Start**. Before each box is put down it
+waits again, because the carried box hides the spot from the arm camera. Untick
+**Ask me before each box is put down** to let it run through. A question
+nobody answers within two minutes counts as a no.
+
+**Stop the arm** ends the mission and tells the controller to stop. So does
+Stop on the Commands tab, and closing the dashboard. Other commands are refused
+while a mission runs. A mission never retries a move and can't turn the motors
+on or off. After a stop the arm is paused until someone types `resume` in the
+controller's terminal. If the mission ends while the claw may hold a box, it
+says so and leaves the claw closed.
+
+Simulated missions are checked by `npm test`. On the real arm, grip, reach and
+timing are TBD, as for the [tasks](../tasks/README.md) the missions run.
+
 ## Watch two cameras
 
-Open the Watch link on the Readings tab. Start the phone stream with the
+Open the Watch link on the Live tab. Start the phone stream with the
 label `overhead` using the [RUA phone setup](https://github.com/Hebbian-Robotics/rua/blob/main/docs/cameras.md#add-a-phone).
 Keep the phone unlocked. The dashboard discovers camera changes every five
-seconds. The wrist view and other cameras appear below the iPhone preview and
-the pad map. Panels stack on phones.
+seconds. The top row holds the phone, the wrist and any other cameras, the pad
+map and the arm, all the same height. A phone held upright gets an upright
+panel. The joints and the arm seen from above and from the side come next,
+then the other readings. Panels stack on phones.
 
 [Camera fusion](../camera-fusion/README.md) uses both views when the entire
 pad and at least two shared cartons are visible and the matches are unique.
@@ -91,6 +142,32 @@ controller is `ready`. `POST` answers straight away. Follow the result in the
 | `id` | Optional. Repeating a request with the same `id` doesn't run it again |
 | `expires` | Optional. The latest time a move may start, based on `now` from `GET`. Use it on unreliable networks |
 
+Missions work the same way.
+
+```sh
+curl http://localhost:8795/api/mission
+
+curl http://localhost:8795/api/mission -H 'x-control-key: KEY' \
+  --json '{"action":"start","mission":"boxes-in","mode":"simulation"}'
+```
+
+`GET` lists the missions, the current one as `state` and, under `live.checks`,
+what a mission on the real arm still needs. `POST` takes one `action`. Follow
+the mission in the `mission` events of `/api/live`. Each event is the whole
+mission, with its `state`, `stage`, `progress`, open `prompt`, `log` and, at
+the end, its `result` or `error`.
+
+| Action | Fields | Effect |
+| --- | --- | --- |
+| `start` | `mission`, `mode` (`simulation` or `live`), optional `askDrop`, `minutes` and `id` | Starts one. Refused with `409` while another runs |
+| `answer` | `prompt` (its `id`), `yes` | Answers the open question |
+| `stop` | | Ends the mission and asks the arm to stop |
+| `dismiss` | | Clears a finished mission from everyone's page |
+
+A mission's `state` is `starting`, `waiting` for an answer, `running`, `done`,
+`failed` or `stopped`. An `error` has a `code`, a `message` and `holding`, which
+is true if the claw may hold a box.
+
 ## Who can see it
 
 Anyone who can reach the link sees the camera, including people in its view. To
@@ -115,7 +192,9 @@ robot. It stops fetching when nobody is watching.
 | `lib/feeds.mjs` | Shared polling and refresh rates |
 | `lib/project.mjs` | Which fields viewers get, and their units |
 | `lib/commands.mjs` | The link to the arm controller |
+| `lib/missions.mjs` | The mission loop: starts a box command, follows it, asks, stops and reports |
 | `lib/app.mjs` | Web server, API and access |
-| `public/` | The page. `view.js` holds its wording and geometry |
+| `public/` | The page. `mission.js` is the Mission tab. `view.js` holds the wording and geometry |
 
-Run the tests with `npm test`. They use a fake robot and a fake controller.
+Run the tests with `npm test`, after `npm --prefix tasks ci`. They use a fake
+robot, a fake controller and the simulated table.
