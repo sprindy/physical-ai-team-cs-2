@@ -1,0 +1,42 @@
+{
+  "grasp": {
+    "gripMm": 198,
+    "workMm": 298,
+    "padMm": 8,
+    "unit": 59,
+    "picture": {
+      "width": 480,
+      "height": 640
+    },
+    "view": {
+      "x": 240,
+      "y": 320,
+      "angle": 4.0,
+      "length": 100,
+      "width": 74,
+      "offset": 48
+    }
+  },
+  "look": [
+    {
+      "joints": {
+        "shoulder_pan": -45,
+        "shoulder_lift": -86,
+        "elbow_flex": 86,
+        "wrist_flex": -63,
+        "wrist_roll": -80
+      },
+      "azimuth": -45
+    },
+    {
+      "joints": {
+        "shoulder_pan": 45,
+        "shoulder_lift": -86,
+        "elbow_flex": 86,
+        "wrist_flex": -63,
+        "wrist_roll": -80
+      },
+      "azimuth": 45
+    }
+  ]
+}

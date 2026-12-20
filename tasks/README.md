@@ -1,6 +1,84 @@
 # Arena box tasks
 
-These tasks describe what the robot should do after it receives a natural-language instruction and observes the tabletop.
+What the robot does with the boxes on the table. Four tasks can be run. The others in [`task_catalog.json`](task_catalog.json) repeat them.
+
+| Task | What it does |
+| --- | --- |
+| `find_boxes` | Looks with the arm camera. If it sees no box, sweeps until it does. |
+| `find_boxes_outside_arena` | The same, until it sees a box outside the arena. |
+| `move_box_inside_arena` | Finds a box outside, picks it up and puts it on a clear part of the arena. |
+| `move_box_outside_arena` | Finds a box inside, picks it up and puts it on clear table. |
+
+The arm camera finds and lines up on boxes. The `overhead` phone only decides where to look first, and everything works without it. Both use [`../object-detection`](../object-detection/README.md), and every move goes through [`../controller`](../controller/README.md).
+
+> **Tested in simulation only.** Detection was also checked on two photos of the arena. Real arm camera pictures, grip, reach and timing are TBD.
+
+## Set up
+
+You need Node.js 24 and a controller with the HTTP API and the `shift` move.
+
+```sh
+cd tasks
+npm ci
+npm test
+```
+
+To practice, start the controller without `--live` in one terminal. The key is any text of 16 or more characters.
+
+```sh
+export CONTROLLER_KEY="choose-a-long-key"
+cd controller && npm start -- --api
+```
+
+Then run a find task on a photo in another. It shows the steps, not reach or grip.
+
+```sh
+export CONTROLLER_KEY="choose-a-long-key"
+cd tasks
+node run.js find_boxes --setup setup.example.json \
+  --image ../box_arena_photos/two_boxes_on_black_tablet_arena.jpeg
+```
+
+## Teach the robot once
+
+Start the controller with `npm run live`, follow its safety steps and type `enable`. Move the arm by typing phrases there, such as `shift z -20` or `turn shoulder_pan 5 deg`. Keep the claw pointing straight down. Results go to `setup.json`.
+
+1. **Grip.** Put a box on the table, centered between the open jaws at the height to grip it. Measure the arena's thickness in mm. The arm then goes straight up 100 mm and takes a picture, and you enter the length of the box's red stripe in pixels.
+
+   ```sh
+   node run.js teach grasp --live --pad 8
+   ```
+
+2. **Places to look from.** At that same height, move to one end of the area and run this. Repeat at the other end and anywhere between that needs its own pose. The sweep goes straight from each pose to the next, stopping at least every 15°, so check that whole path is clear. Some stops must look at clear arena and some at clear table, because those become the places to put boxes down.
+
+   ```sh
+   node run.js teach look --live
+   ```
+
+   One arc only sees boxes near it. If boxes can be closer or further out, teach a second arc that comes back at another reach. `--reset` starts the list again.
+
+3. **Phone (optional).** Hold the claw over the middle of the arena, then enter where the arm's base is in the phone's picture. Repeat if the phone or the arena moves.
+
+   ```sh
+   node run.js teach overhead --live
+   ```
+
+## Run a task
+
+```sh
+node run.js move_box_inside_arena --live
+```
+
+It asks once before moving. Ctrl+C stops the arm. `--minutes` sets how long it keeps looking, 5 by default. The result is one line of JSON, and the exit code is 0 only if the task succeeded.
+
+A task ends at the first refused, limited or uncertain move and never retries. If the claw may hold a box, it stays closed. Tasks can't turn the motors on or off, so type `park` in the controller when you finish.
+
+## What it can't see
+
+- A box must show its red stripe, white panel and blue end. Boxes lying on another side are often missed, in one photo 4 of 5. "Not found" doesn't mean the table is empty.
+- A spot only counts as clear if it shows no printed colors. In our photos that also ruled out the boxes the detector missed.
+- Boxes on the arena's edge, partly out of view or too close together to grip are left alone and reported.
+- There is no obstacle detection. Keep hands, cables and tall objects out of the sweep.
 
 ## Shared scene model
 
@@ -19,7 +97,9 @@ boxes: [{id, position, orientation, inside_arena, confidence, graspable}]
 
 A motion step may run only when the camera view is fresh, the target box and destination are visible, the path is clear, and the target is unambiguous.
 
-## Basic tasks
+## Repeated tasks
+
+For an agent or a person to carry out by repeating the tasks above.
 
 | Task | Human example | Result |
 | --- | --- | --- |
@@ -29,7 +109,7 @@ A motion step may run only when the camera view is fresh, the target box and des
 
 ## Safety and clarification rules
 
-1. Never infer millimetres from pixels or from a single ambiguous image.
+1. Never infer millimetres from pixels or from a single ambiguous image. The tasks line up by making small moves and watching the picture, and take heights from the arm's reported position. Only a calibrated `position` from the detector may be used as a coordinate.
 2. Do not move a box that is partially hidden, unstable, touching an object, or not clearly graspable.
 3. Stop and ask for clarification if:
    - the arena cannot be identified confidently;

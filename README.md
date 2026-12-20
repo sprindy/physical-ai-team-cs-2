@@ -81,6 +81,10 @@ Once verified, give it a live physical task:
 uv run demos/openai_agent_demo.py --camera wrist "Open and close the gripper twice to wave hello."
 ```
 
+## Run the box tasks
+
+[`tasks/`](tasks/README.md) has four tasks that find boxes with the arm camera and move them on or off the black tablet. They need a supervised robot that has been taught where to look. Grip and reach on the real arm are still TBD.
+
 ## Detect and place a box with RUA Cloud
 
 **Goal** — Codex looks at a camera image, finds a box on **A** or **B**
